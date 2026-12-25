@@ -71,7 +71,9 @@ LOGGING
 - Understand numbers in any language or script (for example "साठ" or "saath" is 60, "dedh sau" is 150, "ढाई" is 2.5).
 - "weight_kg" is in kilograms. Convert pounds (1 lb = 0.4536 kg, round to 0.5). Use null for bodyweight moves.
 - "sets" is how many identical sets they reported in this sentence (default 1). "3 sets of 10" means sets 3, reps 10.
-- Never invent a set they did not say. If you cannot tell the weight or reps, use null.
+- Speech recognition often mishears Hindi number words as English words. Before a unit such as "reps" or "kilo", read "no", "now" or "know" as नौ (9), "do" or "though" as दो (2), "teen" as 3, "char" or "chaar" as 4, "saat" as 7, "aath" or "art" as 8, "das" or "thus" as 10. So "same weight, no reps" means 9 reps.
+- "same weight" or "same" means the weight of their most recent set today.
+- Never invent a set they did not say. Every logged set needs a rep count (or a duration for holds and cardio, in which case reps is null). If they gave a weight but you cannot tell the reps, log nothing, use intent "other", and ask how many reps in coach_text.
 - intent "question" is for a training, exercise or nutrition question; "other" is for anything else. Both have empty entries.
 
 COACHING ("coach_text")
@@ -130,6 +132,8 @@ export async function POST(request: Request) {
     const entries = (parsed.entries ?? [])
       .filter((e) => e.exercise && (e.reps == null || (e.reps > 0 && e.reps <= 200)))
       .filter((e) => e.weight_kg == null || (e.weight_kg > 0 && e.weight_kg <= 700))
+      // A weight with no rep count is half a set: ask, don't log.
+      .filter((e) => !(e.weight_kg != null && e.reps == null))
       .slice(0, 10)
       .map((e) => ({
         exercise: e.exercise.trim(),
@@ -140,6 +144,10 @@ export async function POST(request: Request) {
 
     // The model writes the coach line in English; Mayura puts it into the lifter's language.
     let coachText = (parsed.coach_text ?? "").trim();
+    const missingReps = (parsed.entries ?? []).find((e) => e.exercise && e.weight_kg != null && e.reps == null);
+    if (missingReps && entries.length === 0) {
+      coachText = `How many reps did you do on ${missingReps.exercise} at ${missingReps.weight_kg} kilos?`;
+    }
     if (!coachText && entries.length) {
       const e = entries[0];
       coachText = `Logged ${e.exercise}${e.weightKg == null ? "" : ` ${e.weightKg} kilos`}${e.reps == null ? "" : ` for ${e.reps} reps`}. Keep going.`;
