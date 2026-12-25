@@ -1,12 +1,15 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { LANGUAGES, buildContext, dayKey, formatSet, type Entry, type TurnResult } from "@/lib/gym";
+import { History, Records } from "@/components/Progress";
+import { LANGUAGES, beats, buildContext, dayKey, formatSet, type Entry, type TurnResult } from "@/lib/gym";
 import { addEntries, currentEntries, removeEntry, useEntries } from "@/lib/store";
 
 const MAX_RECORD_MS = 20_000;
 
 type Phase = "idle" | "recording" | "thinking";
+type Tab = "today" | "history" | "records";
+const TABS: [Tab, string][] = [["today", "Today"], ["history", "History"], ["records", "Records"]];
 
 export default function Home() {
   const entries = useEntries();
@@ -17,6 +20,8 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null);
   const [restEndsAt, setRestEndsAt] = useState<number | null>(null);
   const [now, setNow] = useState(0);
+  const [tab, setTab] = useState<Tab>("today");
+  const [newRecords, setNewRecords] = useState<string[]>([]);
 
   const recorder = useRef<MediaRecorder | null>(null);
   const chunks = useRef<Blob[]>([]);
@@ -54,7 +59,18 @@ export default function Home() {
       if (!res.ok) throw new Error(data.error ?? "Something went wrong.");
       const turn = data as TurnResult;
       setLast(turn);
+      // A set that beats everything logged before for that exercise is a personal record.
+      const before = currentEntries();
+      setNewRecords(
+        turn.entries
+          .filter((e) => {
+            const prior = before.filter((p) => p.exercise === e.exercise);
+            return prior.length > 0 && prior.every((p) => beats(e, p));
+          })
+          .map((e) => `${e.exercise} ${formatSet(e)}`),
+      );
       if (turn.entries.length) {
+        setTab("today");
         addEntries(
           turn.entries.flatMap((e) =>
             Array.from({ length: e.sets }, () => ({ exercise: e.exercise, weightKg: e.weightKg, reps: e.reps })),
@@ -205,6 +221,11 @@ export default function Home() {
           <p className="mb-3 text-sm text-zinc-300">{last.transcript}</p>
           <p className="text-xs uppercase tracking-wide text-lime-400">Coach</p>
           <p className="text-lg leading-snug">{last.coachText}</p>
+          {newRecords.map((r) => (
+            <p key={r} className="mt-3 rounded-lg bg-lime-400 px-3 py-2 text-sm font-bold text-zinc-950">
+              New personal record: {r}
+            </p>
+          ))}
           {last.audio && (
             <button
               type="button"
@@ -218,8 +239,26 @@ export default function Home() {
       )}
 
       <section>
-        <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-zinc-400">Today</h2>
-        {today.length === 0 ? (
+        <div role="tablist" aria-label="Your log" className="mb-3 flex gap-1 rounded-xl bg-zinc-900 p-1">
+          {TABS.map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              onClick={() => setTab(id)}
+              className={`flex-1 rounded-lg px-3 py-1.5 text-sm font-semibold transition ${
+                tab === id ? "bg-zinc-100 text-zinc-950" : "text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {tab === "history" && <History entries={entries} />}
+        {tab === "records" && <Records entries={entries} />}
+        {tab === "today" &&
+          (today.length === 0 ? (
           <p className="text-sm text-zinc-500">Nothing logged yet. Your first set is one sentence away.</p>
         ) : (
           <ul className="flex flex-col gap-3">
@@ -243,7 +282,7 @@ export default function Home() {
               </li>
             ))}
           </ul>
-        )}
+        ))}
       </section>
 
       <audio ref={player} hidden />

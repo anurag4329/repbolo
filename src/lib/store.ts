@@ -52,3 +52,44 @@ export function removeEntry(id: string) {
 export function currentEntries(): Entry[] {
   return read();
 }
+
+// ---- Sample history, so the history and records screens can be explored without lifting ----
+
+const DEMO_PREFIX = "demo-";
+
+export function hasDemo(entries: Entry[]): boolean {
+  return entries.some((e) => e.id.startsWith(DEMO_PREFIX));
+}
+
+export function clearDemo() {
+  write(read().filter((e) => !e.id.startsWith(DEMO_PREFIX)));
+}
+
+/** Three weeks of push, pull and leg sessions with steady progress, ending two days ago. */
+export function loadDemo() {
+  const plan: [string, number, number][][] = [
+    [["Bench Press", 50, 8], ["Overhead Press", 30, 8], ["Tricep Pushdown", 20, 12]],
+    [["Deadlift", 80, 5], ["Lat Pulldown", 40, 10], ["Bicep Curl", 10, 12]],
+    [["Squat", 60, 6], ["Leg Press", 100, 10], ["Calf Raise", 40, 15]],
+  ];
+  const offsets = [20, 18, 16, 13, 11, 9, 6, 4, 2]; // days ago
+  const out: Entry[] = [];
+  const now = new Date();
+  offsets.forEach((daysAgo, session) => {
+    const week = Math.floor(session / 3);
+    const base = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo, 18, 30).getTime();
+    plan[session % 3].forEach(([exercise, weight, reps], i) => {
+      const step = exercise === "Bicep Curl" ? 1 : exercise === "Leg Press" || exercise === "Deadlift" ? 5 : 2.5;
+      for (let set = 0; set < 3; set++) {
+        out.push({
+          id: `${DEMO_PREFIX}${session}-${i}-${set}`,
+          at: base + (i * 3 + set) * 180_000,
+          exercise,
+          weightKg: weight + week * step,
+          reps: Math.max(reps - set, 3),
+        });
+      }
+    });
+  });
+  write([...read().filter((e) => !e.id.startsWith(DEMO_PREFIX)), ...out]);
+}

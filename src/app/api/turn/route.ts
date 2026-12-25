@@ -80,6 +80,7 @@ COACHING ("coach_text")
 - Always write coach_text in plain, simple English, whatever language the lifter spoke in. It is translated and spoken aloud afterwards, so write the way a friendly gym buddy talks. Never leave it empty.
 - At most two short sentences, under 30 words. No lists, no emoji, no markdown.
 - When logging: confirm what you logged in a few words, then give exactly one next step.
+- Never say anything about personal records, PRs or personal bests. The app works that out itself and adds it.
 - Only compare with a previous session if the history contains that exercise. If it does and they matched or beat it, say so. If there is no history for it, do not mention "last time".
 - Next step is one of: add 2.5 kg next set (when they did 10 or more reps), or one more rep at the same weight (otherwise). Never both.
 - For a question: answer it directly and practically in coach_text, using their history when it helps. Up to three short sentences.
@@ -109,7 +110,7 @@ export async function POST(request: Request) {
   if (!LANGUAGE_NAMES[lang]) return bad("Unsupported language.", 400);
   const audio = form.get("audio");
   const typed = String(form.get("text") ?? "").trim().slice(0, 300);
-  const context = String(form.get("context") ?? "{}").slice(0, 4000);
+  const context = String(form.get("context") ?? "{}").slice(0, 6000);
 
   try {
     let transcript = typed;
@@ -151,6 +152,24 @@ export async function POST(request: Request) {
     if (!coachText && entries.length) {
       const e = entries[0];
       coachText = `Logged ${e.exercise}${e.weightKg == null ? "" : ` ${e.weightKg} kilos`}${e.reps == null ? "" : ` for ${e.reps} reps`}. Keep going.`;
+    }
+    // Records are decided here, not by the model, which both missed real ones and invented false ones.
+    if (entries.length) {
+      try {
+        const listed: string[] = JSON.parse(context).records ?? [];
+        const best = new Map<string, { w: number; r: number }>();
+        for (const line of listed) {
+          const m = /^(.+): ([\d.]+) kg(?: × (\d+))?$/.exec(String(line));
+          if (m) best.set(m[1].toLowerCase(), { w: Number(m[2]), r: Number(m[3] ?? 0) });
+        }
+        const broke = entries.find((e) => {
+          const b = best.get(e.exercise.toLowerCase());
+          return b && e.weightKg != null && (e.weightKg > b.w || (e.weightKg === b.w && (e.reps ?? 0) > b.r));
+        });
+        if (broke) coachText = `That is a new personal record on ${broke.exercise}! ${coachText}`;
+      } catch {
+        // Context was not valid JSON; skip the record check.
+      }
     }
     if (!coachText) {
       // The schema-constrained call sometimes leaves the line empty for questions; ask again plainly.

@@ -78,35 +78,39 @@ export async function chatJson<T>(
   schema: { name: string; schema: Record<string, unknown> },
 ): Promise<T> {
   const k = key();
-  const res = await fetch(`${BASE}/v2/chat/completions`, {
-    method: "POST",
-    headers: {
-      "api-subscription-key": k,
-      Authorization: `Bearer ${k}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
-      model: CHAT_MODEL,
-      messages,
-      // Reasoning tokens count toward max_tokens, so leave headroom.
-      max_tokens: 1500,
-      temperature: 0.2,
-      response_format: {
-        type: "json_schema",
-        json_schema: { name: schema.name, schema: schema.schema, strict: true },
+  let lastRaw = "";
+  // The model occasionally returns cut-off JSON; one retry clears it almost every time.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const res = await fetch(`${BASE}/v2/chat/completions`, {
+      method: "POST",
+      headers: {
+        "api-subscription-key": k,
+        Authorization: `Bearer ${k}`,
+        "content-type": "application/json",
       },
-    }),
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (!res.ok) await fail("chat", res);
-  const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-  const raw = data.choices?.[0]?.message?.content ?? "";
-  const cleaned = raw.replace(/^```(?:json)?\s*|\s*```$/g, "").trim();
-  try {
-    return JSON.parse(cleaned) as T;
-  } catch {
-    throw new SarvamError("chat", 502, `model did not return JSON: ${cleaned.slice(0, 120)}`);
+      body: JSON.stringify({
+        model: CHAT_MODEL,
+        messages,
+        // Reasoning tokens count toward max_tokens, so leave headroom.
+        max_tokens: 2000,
+        temperature: attempt === 0 ? 0.2 : 0,
+        response_format: {
+          type: "json_schema",
+          json_schema: { name: schema.name, schema: schema.schema, strict: true },
+        },
+      }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) await fail("chat", res);
+    const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+    lastRaw = (data.choices?.[0]?.message?.content ?? "").replace(/^```(?:json)?\s*|\s*```$/g, "").trim();
+    try {
+      return JSON.parse(lastRaw) as T;
+    } catch {
+      console.error(`[sarvam] chat returned invalid JSON (attempt ${attempt + 1})`);
+    }
   }
+  throw new SarvamError("chat", 502, `model did not return JSON: ${lastRaw.slice(0, 120)}`);
 }
 
 /** Sarvam 105B: plain short answer, used when the coach needs to answer a question. */
