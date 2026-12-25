@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { PitchMore, PitchTop } from "@/components/Pitch";
 import { History, Records } from "@/components/Progress";
 import { LANGUAGES, beats, buildContext, dayKey, formatSet, type Entry, type TurnResult } from "@/lib/gym";
-import { addEntries, currentEntries, removeEntry, useEntries } from "@/lib/store";
+import { addEntries, currentEntries, loadDemo, removeEntry, useEntries } from "@/lib/store";
 
 const MAX_RECORD_MS = 20_000;
 
@@ -140,13 +141,29 @@ export default function Home() {
 
   const micLabel = phase === "recording" ? "Tap to stop" : phase === "thinking" ? "Logging…" : "Tap and say your set";
 
+  function showSample() {
+    loadDemo();
+    setTab("records");
+    document.getElementById("coach")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
   return (
-    <main className="mx-auto flex w-full max-w-md flex-1 flex-col gap-6 px-5 py-8">
+    <div className="mx-auto grid w-full max-w-6xl flex-1 gap-10 px-5 py-8 lg:grid-cols-[minmax(0,1fr)_420px] lg:gap-x-16 lg:gap-y-10 lg:py-14">
+      <div className="order-1 lg:col-start-1 lg:row-start-1">
+        <PitchTop onSample={showSample} />
+      </div>
+      <div className="order-3 lg:col-start-1 lg:row-start-2">
+        <PitchMore />
+      </div>
+    <main
+      id="coach"
+      className="order-2 mx-auto flex w-full max-w-md scroll-mt-4 flex-col gap-6 lg:sticky lg:top-8 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:max-h-[calc(100vh-4rem)] lg:self-start lg:overflow-y-auto lg:rounded-[2.25rem] lg:border lg:border-zinc-800 lg:bg-zinc-950 lg:p-6 lg:shadow-[0_0_80px_-20px_rgba(163,230,53,0.25)]"
+    >
       <header className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-black tracking-tight">
+          <p className="font-display text-2xl font-bold tracking-tight">
             Rep<span className="text-lime-400">Bolo</span>
-          </h1>
+          </p>
           <p className="text-sm text-zinc-400">Say your set. Your coach does the rest.</p>
         </div>
         <select
@@ -169,11 +186,23 @@ export default function Home() {
           onClick={phase === "recording" ? stopRecording : startRecording}
           disabled={phase === "thinking"}
           aria-pressed={phase === "recording"}
-          className={`flex h-40 w-40 items-center justify-center rounded-full text-5xl font-black text-zinc-950 transition active:scale-95 disabled:opacity-60 ${
+          aria-label={micLabel}
+          className={`flex h-36 w-36 items-center justify-center rounded-full text-5xl font-black text-zinc-950 shadow-[0_0_60px_-10px_rgba(163,230,53,0.6)] transition active:scale-95 disabled:opacity-60 ${
             phase === "recording" ? "animate-pulse bg-red-500" : "bg-lime-400 hover:bg-lime-300"
           }`}
         >
-          {phase === "recording" ? "■" : phase === "thinking" ? "…" : "🎙"}
+          {phase === "recording" ? (
+            <svg width="44" height="44" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" />
+            </svg>
+          ) : phase === "thinking" ? (
+            "…"
+          ) : (
+            <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <rect x="9" y="2.5" width="6" height="11.5" rx="3" fill="currentColor" />
+              <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" />
+            </svg>
+          )}
         </button>
         <p className="text-sm text-zinc-300" aria-live="polite">
           {micLabel}
@@ -286,9 +315,8 @@ export default function Home() {
       </section>
 
       <audio ref={player} hidden />
-      <footer className="mt-auto pt-6 text-center text-xs text-zinc-600">
-        Built with Sarvam AI: Saaras v4, Sarvam 105B, Mayura, Bulbul v4 Flash. Your log stays in this browser.
-      </footer>
+      <footer className="pt-2 text-center text-xs text-zinc-600">Your log stays in this browser.</footer>
     </main>
+    </div>
   );
 }
