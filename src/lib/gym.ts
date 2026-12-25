@@ -28,6 +28,8 @@ export const LANGUAGES = [
   { code: "kn-IN", label: "ಕನ್ನಡ" },
   { code: "gu-IN", label: "ગુજરાતી" },
   { code: "pa-IN", label: "ਪੰਜਾਬੀ" },
+  { code: "ml-IN", label: "മലയാളം" },
+  { code: "od-IN", label: "ଓଡ଼ିଆ" },
 ] as const;
 
 export const LANGUAGE_NAMES: Record<string, string> = {
@@ -40,6 +42,8 @@ export const LANGUAGE_NAMES: Record<string, string> = {
   "kn-IN": "Kannada",
   "gu-IN": "Gujarati",
   "pa-IN": "Punjabi",
+  "ml-IN": "Malayalam",
+  "od-IN": "Odia",
 };
 
 // Canonical names. Also sent to Saaras as key terms (max 50) so it hears them right.

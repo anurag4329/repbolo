@@ -11,7 +11,7 @@ Built for the Sarvam Year-End Hackathon 2026, track **Resolution 02: Hit the Gym
 1. You tap the mic and speak for a few seconds.
 2. **Saaras v4** transcribes it, including mixed Hindi-English and spoken numbers. Exercise names are passed as key terms so it hears "Romanian deadlift" correctly.
 3. **Sarvam 105B** turns the sentence into structured sets (exercise, kilograms, reps) and writes a one-line coaching reply from your history, using JSON-schema output.
-4. **Mayura** puts the coach's line into everyday spoken Hindi, Tamil, Telugu, Bengali or another of nine languages.
+4. **Mayura** puts the coach's line into everyday spoken Hindi, Tamil, Telugu, Bengali or any of the other supported languages.
 5. **Bulbul v4 Flash** speaks it.
 6. The set lands in today's log and a rest timer starts.
 
@@ -23,6 +23,10 @@ Built for the Sarvam Year-End Hackathon 2026, track **Resolution 02: Hit the Gym
 | Text to speech | `bulbul:v4-flash` | `src/lib/sarvam.ts` `speak()` |
 
 All four are called from one server route, `src/app/api/turn/route.ts`. The API key stays on the server.
+
+## Languages
+
+RepBolo hears you and answers in ten Indian languages, plus English: Hindi (and Hinglish), Tamil, Telugu, Bengali, Marathi, Kannada, Gujarati, Punjabi, Malayalam and Odia. Pick the coach's language from the menu at the top; you can speak in any mix.
 
 ## Run it locally
 
