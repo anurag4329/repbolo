@@ -93,3 +93,85 @@ export function loadDemo() {
   });
   write([...read().filter((e) => !e.id.startsWith(DEMO_PREFIX)), ...out]);
 }
+
+// ---- Settings and the client's clock ----
+
+const GOAL_KEY = "repbolo.goal.v1";
+let goalCache: number | null = null;
+
+function readGoal(): number {
+  if (goalCache != null) return goalCache;
+  try {
+    const n = Number(localStorage.getItem(GOAL_KEY));
+    goalCache = n >= 1 && n <= 7 ? n : 3;
+  } catch {
+    goalCache = 3;
+  }
+  return goalCache;
+}
+
+/** How many sessions a week the lifter is aiming for. */
+export function useGoal(): number {
+  return useSyncExternalStore(subscribe, readGoal, () => 3);
+}
+
+export function setGoal(n: number) {
+  goalCache = Math.min(Math.max(Math.round(n), 1), 7);
+  try {
+    localStorage.setItem(GOAL_KEY, String(goalCache));
+  } catch {
+    // Keep it in memory.
+  }
+  listeners.forEach((l) => l());
+}
+
+let clientDay: string | null = null;
+const never = () => () => {};
+
+/** Today's date as the browser sees it; null while the page is still being rendered on the server. */
+export function useToday(): string | null {
+  return useSyncExternalStore(
+    never,
+    () => {
+      if (!clientDay) {
+        const d = new Date();
+        clientDay = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      }
+      return clientDay;
+    },
+    () => null,
+  );
+}
+
+// ---- A plan read from the lifter's own chart, which replaces the automatic one ----
+
+import type { Plan } from "./coach";
+
+const PLAN_KEY = "repbolo.chartplan.v1";
+let planCache: Plan | null | undefined;
+
+function readChartPlan(): Plan | null {
+  if (planCache !== undefined) return planCache;
+  try {
+    const raw = localStorage.getItem(PLAN_KEY);
+    planCache = raw ? (JSON.parse(raw) as Plan) : null;
+  } catch {
+    planCache = null;
+  }
+  return planCache;
+}
+
+export function useChartPlan(): Plan | null {
+  return useSyncExternalStore(subscribe, readChartPlan, () => null);
+}
+
+export function setChartPlan(plan: Plan | null) {
+  planCache = plan;
+  try {
+    if (plan) localStorage.setItem(PLAN_KEY, JSON.stringify(plan));
+    else localStorage.removeItem(PLAN_KEY);
+  } catch {
+    // Keep it in memory.
+  }
+  listeners.forEach((l) => l());
+}

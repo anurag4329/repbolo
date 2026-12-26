@@ -1,34 +1,33 @@
+import {
+  composeFeel,
+  composeLogReply,
+  composePlan,
+  composePlates,
+  composeSwap,
+  currentExercise,
+  feelTarget,
+  pickSwap,
+  repRange,
+  type CoachContext,
+  type Feel,
+  type LoggedSet,
+} from "@/lib/coach";
 import { EXERCISES, LANGUAGE_NAMES, type TurnResult } from "@/lib/gym";
-import { SarvamError, chatJson, chatText, speak, transcribe, translate } from "@/lib/sarvam";
+import { bad, refuse } from "@/lib/guard";
+import { SarvamError, chatJson, chatText, sayIn, transcribe } from "@/lib/sarvam";
 
 export const maxDuration = 60;
 
-// Credit guards. In-memory, so they reset when the server instance recycles.
-const HOURLY_PER_IP = 40;
-const DAILY_CAP = Number(process.env.SARVAM_DAILY_CAP ?? 600);
-const hits = new Map<string, number[]>();
-let day = "";
-let dayCount = 0;
-
-function allow(ip: string): string | null {
-  if (process.env.SARVAM_DISABLED === "1") return "Live voice is paused right now. Your saved log still works.";
-  const today = new Date().toISOString().slice(0, 10);
-  if (today !== day) { day = today; dayCount = 0; }
-  if (dayCount >= DAILY_CAP) return "RepBolo has used today's voice budget. Try again tomorrow.";
-  const now = Date.now();
-  const recent = (hits.get(ip) ?? []).filter((t) => now - t < 3_600_000);
-  if (recent.length >= HOURLY_PER_IP) return "That is a lot of sets for one hour. Take a breather and try again later.";
-  recent.push(now);
-  hits.set(ip, recent);
-  dayCount++;
-  return null;
-}
+// One spoken turn. Saaras hears it, Sarvam 105B works out what was meant, the
+// coaching rules in lib/coach.ts decide what to say, Mayura and Bulbul say it.
 
 type Parsed = {
-  intent: "log" | "question" | "other";
+  intent: "log" | "question" | "plan" | "undo" | "swap" | "feel" | "plates" | "other";
   entries: { exercise: string; weight_kg: number | null; reps: number | null; sets: number }[];
-  coach_text: string;
-  rest_seconds: number;
+  feel: "easy" | "hard" | "none";
+  about: string;
+  about_weight_kg: number | null;
+  answer: string;
 };
 
 const SCHEMA = {
@@ -36,9 +35,12 @@ const SCHEMA = {
   schema: {
     type: "object",
     additionalProperties: false,
-    required: ["intent", "entries", "coach_text", "rest_seconds"],
+    required: ["intent", "entries", "feel", "about", "about_weight_kg", "answer"],
     properties: {
-      intent: { type: "string", enum: ["log", "question", "other"] },
+      intent: { type: "string", enum: ["log", "question", "plan", "undo", "swap", "feel", "plates", "other"] },
+      feel: { type: "string", enum: ["easy", "hard", "none"] },
+      about: { type: "string" },
+      about_weight_kg: { type: ["number", "null"] },
       entries: {
         type: "array",
         items: {
@@ -53,51 +55,87 @@ const SCHEMA = {
           },
         },
       },
-      coach_text: { type: "string" },
-      rest_seconds: { type: "integer" },
+      answer: { type: "string" },
     },
   },
 };
 
-function systemPrompt(): string {
-  return `You are RepBolo, a gym partner who listens to what a lifter says between sets, logs it, and coaches the next set.
+const SYSTEM = `You are the listening half of RepBolo, a gym coach app. A lifter speaks between sets, often mixing an Indian language with English, and speech recognition may be imperfect. Work out what they meant.
 
-The lifter speaks casually, often mixing an Indian language with English, and speech recognition may be imperfect.
+INTENT
+- "log": they reported at least one set they did.
+- "plan": they asked what to do today, what is next, or for their workout or plan ("aaj kya karna hai", "aaj ka workout kya hai", "what's my workout"). A question about what to do is never a "log".
+- "undo": they asked to delete, remove or undo the last set, or said the last one was wrong.
+- "swap": the equipment or machine is busy, taken, occupied, broken or missing, or they want a different exercise in its place ("bench khaali nahi hai", "machine pe koi hai", "squat rack is taken", "koi aur exercise batao", "iski jagah kya karun"). Put the canonical name of the unavailable exercise in "about", or "" if they did not name it.
+- "feel": they only said how the last set felt, with no numbers ("easy tha", "bahut halka laga", "too heavy", "bahut bhaari tha", "nahi ho raha").
+- "plates": they asked which plates to put on the bar, or how to load a weight ("kaunsi plates lagaun", "60 kilo ke liye kya lagana hai", "how do I load 62.5"). Put the weight they named in "about_weight_kg", or null if they named none.
+- "question": a training, exercise or nutrition question.
+- "other": anything else.
+Only "log" has entries. Only "question" and "other" have an answer; otherwise answer is "".
+
+FEEL
+- "feel" is "easy" when they say the set was easy, light, or they could do more ("easy", "halka", "aasan", "aur ho sakta tha"). It is "hard" when they say it was too heavy, too hard, or they struggled ("bhaari", "mushkil", "too heavy", "nahi hua"). Otherwise "none".
+- A set reported together with a feeling is intent "log" with "feel" set ("60 kilo 8 reps, easy tha").
+- A feeling on its own is never a new set, even in a guided session: "easy tha", "halka laga", "too heavy" with no number and no word like "done" is intent "feel" with no entries. Only log when they say they finished or give a number.
 
 LOGGING
-- Extract every set they report. Use intent "log" when they report at least one set.
-- "exercise" must be a canonical English name. Prefer one from this list: ${EXERCISES.join(", ")}.
-- If they give no exercise name, assume the exercise of their most recent set today.
+- Extract every set they report. "exercise" must be a canonical English name. Prefer one from this list: ${EXERCISES.join(", ")}.
+- If they give no exercise name, use the CURRENT EXERCISE given below.
+- "same weight" or "same" means the CURRENT WEIGHT given below.
 - Understand numbers in any language or script (for example "साठ" or "saath" is 60, "dedh sau" is 150, "ढाई" is 2.5).
+- Speech recognition often mishears Hindi number words as English words. Before a unit such as "reps" or "kilo", read "no", "now" or "know" as नौ (9), "do" or "though" as दो (2), "teen" as 3, "char" or "chaar" as 4, "saat" as 7, "aath" or "art" as 8, "das" or "thus" as 10. So "same weight, no reps" means 9 reps.
 - "weight_kg" is in kilograms. Convert pounds (1 lb = 0.4536 kg, round to 0.5). Use null for bodyweight moves.
 - "sets" is how many identical sets they reported in this sentence (default 1). "3 sets of 10" means sets 3, reps 10.
-- Speech recognition often mishears Hindi number words as English words. Before a unit such as "reps" or "kilo", read "no", "now" or "know" as नौ (9), "do" or "though" as दो (2), "teen" as 3, "char" or "chaar" as 4, "saat" as 7, "aath" or "art" as 8, "das" or "thus" as 10. So "same weight, no reps" means 9 reps.
-- "same weight" or "same" means the weight of their most recent set today.
-- Never invent a set they did not say. Every logged set needs a rep count (or a duration for holds and cardio, in which case reps is null). If they gave a weight but you cannot tell the reps, log nothing, use intent "other", and ask how many reps in coach_text.
-- intent "question" is for a training, exercise or nutrition question; "other" is for anything else. Both have empty entries.
+- "Sets today" and "Last sessions" below are already saved. Never return them as entries; only return sets named in what the lifter just said.
+- Never invent a set they did not say. If they gave a weight but you cannot tell the reps, still return the entry with reps null.
+- GUIDED SESSION: when a TARGET is given below, the lifter is being led through a workout. If they just say they finished ("done", "ho gaya", "kar liya", "finished", "हो गया") with no numbers, log one set of the CURRENT EXERCISE at the CURRENT WEIGHT with the TARGET reps. A bare number is the reps they got.
 
-COACHING ("coach_text")
-- Always write coach_text in plain, simple English, whatever language the lifter spoke in. It is translated and spoken aloud afterwards, so write the way a friendly gym buddy talks. Never leave it empty.
-- At most two short sentences, under 30 words. No lists, no emoji, no markdown.
-- When logging: confirm what you logged in a few words, then give exactly one next step.
-- Never say anything about personal records, PRs or personal bests. The app works that out itself and adds it.
-- Only compare with a previous session if the history contains that exercise. If it does and they matched or beat it, say so. If there is no history for it, do not mention "last time".
-- Next step is one of: add 2.5 kg next set (when they did 10 or more reps), or one more rep at the same weight (otherwise). Never both.
-- For a question: answer it directly and practically in coach_text, using their history when it helps. Up to three short sentences.
-- For anything else, or if a set was unclear, ask them to repeat with the exercise, weight and reps.
-- Never give medical advice. If they mention pain or injury, tell them to stop that exercise and see a professional.
+ANSWER (question or other only)
+- Plain, simple English, the way a friendly gym buddy talks. It is translated and spoken aloud afterwards.
+- At most three short sentences, under 45 words. No lists, no emoji, no markdown.
+- Never mention personal records. Never give medical advice; if they mention pain or injury, tell them to stop that exercise and see a professional.
+- For "other", ask them to tell you a set with the exercise, weight and reps.`;
 
-REST ("rest_seconds")
-- 150 for heavy compound lifts (squat, deadlift, bench, overhead press), 90 for other weighted moves, 45 for core and bodyweight, 0 when nothing was logged.`;
+function readContext(raw: string): CoachContext {
+  try {
+    const c = JSON.parse(raw) as Partial<CoachContext>;
+    return {
+      today: Array.isArray(c.today) ? c.today.slice(-20) : [],
+      records: c.records && typeof c.records === "object" ? c.records : {},
+      last: c.last && typeof c.last === "object" ? c.last : {},
+      plan: c.plan && Array.isArray(c.plan.items) ? c.plan : undefined,
+      session: c.session && typeof c.session.exercise === "string" ? c.session : undefined,
+      busy: Array.isArray(c.busy) ? c.busy.filter((b) => typeof b === "string").slice(-20) : [],
+    };
+  } catch {
+    return { today: [], records: {}, last: {} };
+  }
 }
 
-function bad(message: string, status: number) {
-  return Response.json({ error: message }, { status });
+/** The few facts the model needs to resolve "same weight" or a bare "done". */
+function stateFor(ctx: CoachContext): string {
+  const lines: string[] = [];
+  const recent = ctx.today.at(-1);
+  if (ctx.session) {
+    lines.push(`CURRENT EXERCISE: ${ctx.session.exercise}`);
+    lines.push(`CURRENT WEIGHT: ${ctx.session.weightKg == null ? "bodyweight" : `${ctx.session.weightKg} kg`}`);
+    lines.push(`TARGET: ${ctx.session.reps} reps`);
+  } else if (recent) {
+    lines.push(`CURRENT EXERCISE: ${recent.ex}`);
+    lines.push(`CURRENT WEIGHT: ${recent.w == null ? "bodyweight" : `${recent.w} kg`}`);
+  } else {
+    lines.push("CURRENT EXERCISE: none yet");
+  }
+  if (ctx.today.length) lines.push(`Sets today: ${ctx.today.map((t) => `${t.ex} ${t.w ?? "bodyweight"}x${t.r ?? "?"}`).join("; ")}`);
+  const lastSessions = Object.entries(ctx.last).slice(0, 12);
+  if (lastSessions.length) {
+    lines.push(`Last sessions: ${lastSessions.map(([ex, s]) => `${ex} (${s.day}): ${s.sets.map((x) => `${x.w ?? "bw"}x${x.r ?? "?"}`).join(", ")}`).join("; ")}`);
+  }
+  return lines.join("\n");
 }
 
 export async function POST(request: Request) {
-  const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
-  const blocked = allow(ip);
+  const blocked = refuse(request);
   if (blocked) return bad(blocked, 429);
 
   let form: FormData;
@@ -110,7 +148,7 @@ export async function POST(request: Request) {
   if (!LANGUAGE_NAMES[lang]) return bad("Unsupported language.", 400);
   const audio = form.get("audio");
   const typed = String(form.get("text") ?? "").trim().slice(0, 300);
-  const context = String(form.get("context") ?? "{}").slice(0, 6000);
+  const ctx = readContext(String(form.get("context") ?? "{}").slice(0, 12_000));
 
   try {
     let transcript = typed;
@@ -124,91 +162,109 @@ export async function POST(request: Request) {
 
     const parsed = await chatJson<Parsed>(
       [
-        { role: "system", content: systemPrompt() },
-        { role: "user", content: `History (JSON): ${context}\n\nThe lifter just said: "${transcript}"` },
+        { role: "system", content: SYSTEM },
+        { role: "user", content: `${stateFor(ctx)}\n\nThe lifter just said: "${transcript}"` },
       ],
       SCHEMA,
     );
 
-    const entries = (parsed.entries ?? [])
+    // Only a "log" turn carries sets. The model sometimes attaches a stray half-set to a
+    // request like "the bench is taken"; its intent is the more reliable signal.
+    const raw = (parsed.intent === "log" ? (parsed.entries ?? []) : [])
+      .filter((e) => !(e.weight_kg == null && e.reps == null))
       .filter((e) => e.exercise && (e.reps == null || (e.reps > 0 && e.reps <= 200)))
       .filter((e) => e.weight_kg == null || (e.weight_kg > 0 && e.weight_kg <= 700))
-      // A weight with no rep count is half a set: ask, don't log.
+      .slice(0, 10);
+    // A weight with no rep count is half a set: ask, don't log.
+    const missingReps = raw.find((e) => e.weight_kg != null && e.reps == null);
+    const entries: LoggedSet[] = raw
       .filter((e) => !(e.weight_kg != null && e.reps == null))
-      .slice(0, 10)
-      .map((e) => ({
-        exercise: e.exercise.trim(),
-        weightKg: e.weight_kg,
-        reps: e.reps,
-        sets: Math.min(Math.max(e.sets || 1, 1), 10),
-      }));
+      .map((e) => ({ exercise: e.exercise.trim(), weightKg: e.weight_kg, reps: e.reps, sets: Math.min(Math.max(e.sets || 1, 1), 10) }));
 
-    // The model writes the coach line in English; Mayura puts it into the lifter's language.
-    let coachText = (parsed.coach_text ?? "").trim();
-    const missingReps = (parsed.entries ?? []).find((e) => e.exercise && e.weight_kg != null && e.reps == null);
-    if (missingReps && entries.length === 0) {
-      coachText = `How many reps did you do on ${missingReps.exercise} at ${missingReps.weight_kg} kilos?`;
-    }
-    if (!coachText && entries.length) {
-      const e = entries[0];
-      coachText = `Logged ${e.exercise}${e.weightKg == null ? "" : ` ${e.weightKg} kilos`}${e.reps == null ? "" : ` for ${e.reps} reps`}. Keep going.`;
-    }
-    // Records are decided here, not by the model, which both missed real ones and invented false ones.
+    let intent: TurnResult["intent"] = entries.length ? "log" : parsed.intent === "log" ? "other" : parsed.intent;
+    let english = "";
+    let restSeconds = 0;
+    let nextReps: number | undefined;
+    let swap: TurnResult["swap"];
+    let adjust: TurnResult["adjust"];
+    const feel: Feel | undefined = parsed.feel === "easy" || parsed.feel === "hard" ? parsed.feel : undefined;
+
     if (entries.length) {
-      try {
-        const listed: string[] = JSON.parse(context).records ?? [];
-        const best = new Map<string, { w: number; r: number }>();
-        for (const line of listed) {
-          const m = /^(.+): ([\d.]+) kg(?: × (\d+))?$/.exec(String(line));
-          if (m) best.set(m[1].toLowerCase(), { w: Number(m[2]), r: Number(m[3] ?? 0) });
-        }
-        const broke = entries.find((e) => {
-          const b = best.get(e.exercise.toLowerCase());
-          return b && e.weightKg != null && (e.weightKg > b.w || (e.weightKg === b.w && (e.reps ?? 0) > b.r));
-        });
-        if (broke) coachText = `That is a new personal record on ${broke.exercise}! ${coachText}`;
-      } catch {
-        // Context was not valid JSON; skip the record check.
+      // Everything the coach says about a logged set comes from the rules, not the model.
+      const reply = composeLogReply(entries, ctx, feel);
+      english = reply.text;
+      restSeconds = reply.restSeconds;
+      nextReps = reply.nextReps;
+      adjust = reply.adjust;
+    } else if (feel && (intent === "feel" || missingReps)) {
+      intent = "feel";
+      // "That was easy" or "too heavy" after a set: change the next one.
+      const lastSet = ctx.today.at(-1);
+      if (!lastSet || lastSet.r == null) english = "Tell me the set first, then tell me how it felt.";
+      else if (ctx.session && ctx.session.exercise.toLowerCase() !== lastSet.ex.toLowerCase()) {
+        english = `${lastSet.ex} is finished for today. Tell me after your next set, and I will change the one after it.`;
+      } else {
+        const [lo, hi] = repRange(lastSet.ex);
+        const reps = ctx.session ? ctx.session.reps : Math.min(Math.max(lastSet.r, lo), hi);
+        const t = feelTarget(lastSet.ex, ctx.session ? ctx.session.weightKg : lastSet.w, reps, feel);
+        english = composeFeel(feel, lastSet.ex, t);
+        adjust = { exercise: lastSet.ex, ...t };
       }
-    }
-    if (!coachText) {
-      // The schema-constrained call sometimes leaves the line empty for questions; ask again plainly.
-      coachText = await chatText([
-        {
-          role: "system",
-          content:
-            "You are RepBolo, a friendly gym coach. Answer in plain, simple English in at most three short sentences, under 45 words. No lists, no markdown. If the message is not about training, exercise or nutrition, ask them to tell you a set with the exercise, weight and reps. Never give medical advice.",
-        },
-        { role: "user", content: `My recent training (JSON): ${context}\n\n${transcript}` },
-      ]).catch(() => "");
-    }
-    if (!coachText) coachText = "Sorry, I missed that. Tell me the exercise, the weight and the reps.";
-    if (lang !== "en-IN") {
-      try {
-        coachText = await translate(coachText, lang);
-      } catch (e) {
-        console.error("[turn] translate", e instanceof Error ? e.message : e);
+    } else if (missingReps) {
+      intent = "other";
+      english = `How many reps did you do on ${missingReps.exercise} at ${missingReps.weight_kg} kilos?`;
+    } else if (intent === "swap") {
+      // "The bench is taken": the rules pick an equivalent lift and a sensible weight.
+      const named = (parsed.about ?? "").trim();
+      const from = EXERCISES.find((x) => x.toLowerCase() === named.toLowerCase()) ?? currentExercise(ctx);
+      if (!from) english = "Tell me which exercise you cannot do, and I will give you another one.";
+      else {
+        const picked = pickSwap(from, ctx);
+        english = composeSwap(from, picked);
+        if (picked) swap = { from: picked.from, to: picked.to };
       }
+    } else if (intent === "plates") {
+      const asked = parsed.about_weight_kg;
+      const weight = asked != null && asked > 0 && asked <= 700 ? asked : (ctx.session?.weightKg ?? ctx.today.at(-1)?.w ?? null);
+      english = composePlates(weight);
+    } else if (intent === "plan") {
+      english = ctx.plan ? composePlan(ctx.plan) : "Tell me a set first, and I will build your plan from what you do.";
+    } else if (intent === "undo") {
+      const lastSet = ctx.today.at(-1);
+      if (lastSet) english = `Removed your last set: ${lastSet.ex}${lastSet.w == null ? "" : `, ${lastSet.w} kilos`}${lastSet.r == null ? "" : ` for ${lastSet.r} reps`}.`;
+      else {
+        intent = "other";
+        english = "There is nothing logged today to remove.";
+      }
+    } else {
+      english = (parsed.answer ?? "").trim();
+      if (!english) {
+        // The schema-constrained call sometimes leaves the answer empty; ask again plainly.
+        english = await chatText([
+          {
+            role: "system",
+            content:
+              "You are RepBolo, a friendly gym coach. Answer in plain, simple English in at most three short sentences, under 45 words. No lists, no markdown. Never mention personal records. If the message is not about training, exercise or nutrition, ask them to tell you a set with the exercise, weight and reps. Never give medical advice.",
+          },
+          { role: "user", content: `${stateFor(ctx)}\n\n${transcript}` },
+        ]).catch(() => "");
+      }
+      if (!english) english = "Sorry, I missed that. Tell me the exercise, the weight and the reps.";
     }
 
+    const spoken = await sayIn(english, lang);
     const result: TurnResult = {
       transcript,
-      intent: entries.length ? "log" : parsed.intent === "log" ? "other" : parsed.intent,
+      intent,
       entries,
-      coachText,
-      restSeconds: entries.length ? Math.min(Math.max(parsed.rest_seconds || 90, 0), 300) : 0,
-      audio: null,
+      coachText: spoken.text,
+      restSeconds,
+      nextReps,
+      swap,
+      adjust,
+      audio: spoken.audio,
+      audioError: spoken.audioError,
     };
-
-    // The log matters more than the voice: if speech fails, still return the entry.
-    if (result.coachText) {
-      try {
-        result.audio = await speak(result.coachText, lang, process.env.SARVAM_TTS_SPEAKER || undefined);
-      } catch (e) {
-        result.audioError = e instanceof Error ? e.message : "speech failed";
-        console.error("[turn] tts", result.audioError);
-      }
-    }
     return Response.json(result);
   } catch (e) {
     if (e instanceof SarvamError) {

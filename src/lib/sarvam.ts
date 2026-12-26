@@ -1,6 +1,6 @@
 // Server-only client for the three Sarvam products RepBolo uses:
 //   Saaras v4 (speech to text), Sarvam 105B (chat), Mayura (translation),
-//   Bulbul v4 Flash (text to speech).
+//   Bulbul v4 Flash (text to speech), Document AI (reading a photographed chart).
 // The key never leaves the server; every call goes through a route handler.
 
 const BASE = "https://api.sarvam.ai";
@@ -9,10 +9,11 @@ export const STT_MODEL = "saaras:v4";
 export const CHAT_MODEL = "sarvam-105b";
 export const TTS_MODEL = "bulbul:v4-flash";
 export const TRANSLATE_MODEL = "mayura:v1";
+export const DOCUMENT_MODEL = "sarvam-vision-v1";
 
 export class SarvamError extends Error {
   constructor(
-    public product: "stt" | "chat" | "tts" | "translate",
+    public product: "stt" | "chat" | "tts" | "translate" | "document",
     public status: number,
     detail: string,
   ) {
@@ -72,6 +73,26 @@ export async function transcribe(
 
 type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
 
+/** Close whatever a cut-off JSON reply left open: a string, then brackets, innermost first. */
+export function closeJson(raw: string): string {
+  const stack: string[] = [];
+  let inString = false;
+  let escaped = false;
+  for (const ch of raw) {
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') inString = true;
+    else if (ch === "{") stack.push("}");
+    else if (ch === "[") stack.push("]");
+    else if (ch === "}" || ch === "]") stack.pop();
+  }
+  let out = inString ? `${raw}"` : raw;
+  out = out.replace(/[,:]\s*$/, (m) => (m.trim() === ":" ? ": null" : ""));
+  return out + stack.reverse().join("");
+}
+
 /** Sarvam 105B: chat completion constrained to a JSON schema. */
 export async function chatJson<T>(
   messages: ChatMessage[],
@@ -107,7 +128,12 @@ export async function chatJson<T>(
     try {
       return JSON.parse(lastRaw) as T;
     } catch {
-      console.error(`[sarvam] chat returned invalid JSON (attempt ${attempt + 1})`);
+      // Most failures are a reply that simply stops early; closing it is enough.
+      try {
+        return JSON.parse(closeJson(lastRaw)) as T;
+      } catch {
+        console.error(`[sarvam] chat returned invalid JSON (attempt ${attempt + 1})`);
+      }
     }
   }
   throw new SarvamError("chat", 502, `model did not return JSON: ${lastRaw.slice(0, 120)}`);
@@ -131,8 +157,14 @@ export async function chatText(messages: ChatMessage[]): Promise<string> {
   return (data.choices?.[0]?.message?.content ?? "").replace(/[*_#`]/g, "").replace(/\s+/g, " ").trim();
 }
 
+const translateCache = new Map<string, string>();
+
 /** Mayura: put a short English line into everyday spoken language. */
 export async function translate(text: string, targetLanguageCode: string): Promise<string> {
+  // The coach repeats itself ("Rest is over..."), so remember translations too.
+  const cacheKey = `${targetLanguageCode}|${text}`;
+  const hit = translateCache.get(cacheKey);
+  if (hit) return hit;
   const res = await fetch(`${BASE}/translate`, {
     method: "POST",
     headers: { "api-subscription-key": key(), "content-type": "application/json" },
@@ -149,6 +181,8 @@ export async function translate(text: string, targetLanguageCode: string): Promi
   const data = (await res.json()) as { translated_text?: string };
   const out = (data.translated_text ?? "").trim();
   if (!out) throw new SarvamError("translate", 502, "empty translation");
+  if (translateCache.size > 1000) translateCache.clear();
+  translateCache.set(cacheKey, out);
   return out;
 }
 
@@ -156,13 +190,32 @@ export async function translate(text: string, targetLanguageCode: string): Promi
 // In-memory only: good enough within one warm server instance.
 const ttsCache = new Map<string, string>();
 
+/** English line in, the lifter's language out, as text and speech. Speech failure is not fatal. */
+export async function sayIn(english: string, languageCode: string): Promise<{ text: string; audio: string | null; audioError?: string }> {
+  let text = english;
+  if (languageCode !== "en-IN") {
+    try {
+      text = await translate(english, languageCode);
+    } catch (e) {
+      console.error("[sarvam] translate", e instanceof Error ? e.message : e);
+    }
+  }
+  try {
+    return { text, audio: await speak(text, languageCode, process.env.SARVAM_TTS_SPEAKER || undefined) };
+  } catch (e) {
+    const audioError = e instanceof Error ? e.message : "speech failed";
+    console.error("[sarvam] tts", audioError);
+    return { text, audio: null, audioError };
+  }
+}
+
 /** Bulbul v4 Flash: short spoken line, returned as base64 MP3. */
 export async function speak(
   text: string,
   languageCode: string,
   speaker?: string,
 ): Promise<string> {
-  const clipped = text.slice(0, 400);
+  const clipped = text.slice(0, 600);
   const cacheKey = `${languageCode}|${speaker ?? ""}|${clipped}`;
   const hit = ttsCache.get(cacheKey);
   if (hit) return hit;
@@ -186,4 +239,45 @@ export async function speak(
   if (ttsCache.size > 500) ttsCache.clear();
   ttsCache.set(cacheKey, audio);
   return audio;
+}
+
+type ParseBlock = { text?: string; reading_order?: number };
+type ParseResults = { documents?: { pages?: { blocks?: ParseBlock[] }[] }[] };
+
+/** Document AI (Sarvam Vision): read the text off a photographed page. A job, polled until done. */
+export async function readDocument(image: Blob, filename: string): Promise<string> {
+  const headers = { "api-subscription-key": key() };
+  const form = new FormData();
+  form.append("file", image, filename);
+  form.append("model", DOCUMENT_MODEL);
+  form.append("language", "en-IN");
+  form.append("content_type", "mixed"); // printed headings with handwritten numbers is the usual gym chart
+  form.append("output_format", "md");
+  form.append("auto_orient", "true");
+  const created = await fetch(`${BASE}/doc-ai/v1/job/parse`, { method: "POST", headers, body: form, signal: AbortSignal.timeout(30_000) });
+  if (!created.ok) await fail("document", created);
+  const { job_id: jobId } = (await created.json()) as { job_id?: string };
+  if (!jobId) throw new SarvamError("document", 502, "no job id");
+
+  const deadline = Date.now() + 40_000;
+  let status = "pending";
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 1200));
+    const res = await fetch(`${BASE}/doc-ai/v1/job/${jobId}/status`, { headers, signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) await fail("document", res);
+    status = ((await res.json()) as { status?: string }).status ?? "pending";
+    if (status !== "pending" && status !== "running") break;
+  }
+  if (status !== "completed" && status !== "partially_completed") throw new SarvamError("document", 502, `job ${status}`);
+
+  const res = await fetch(`${BASE}/doc-ai/v1/job/${jobId}/results`, { headers, signal: AbortSignal.timeout(15_000) });
+  if (!res.ok) await fail("document", res);
+  const data = (await res.json()) as ParseResults;
+  const blocks = (data.documents ?? []).flatMap((d) => (d.pages ?? []).flatMap((p) => p.blocks ?? []));
+  return blocks
+    .sort((a, b) => (a.reading_order ?? 0) - (b.reading_order ?? 0))
+    .map((b) => (b.text ?? "").trim())
+    .filter(Boolean)
+    .join("\n")
+    .slice(0, 6000);
 }

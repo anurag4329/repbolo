@@ -10,10 +10,13 @@ export type Entry = {
 
 export type TurnResult = {
   transcript: string;
-  intent: "log" | "question" | "other";
+  intent: "log" | "question" | "plan" | "undo" | "swap" | "feel" | "plates" | "other";
   entries: { exercise: string; weightKg: number | null; reps: number | null; sets: number }[];
   coachText: string;
   restSeconds: number;
+  nextReps?: number; // in a guided session: adjusted target for the next set
+  swap?: { from: string; to: { exercise: string; sets: number; reps: number; weightKg: number | null } }; // "the bench is taken"
+  adjust?: { exercise: string; weightKg: number | null; reps: number }; // "that was easy" / "too heavy"
   audio: string | null; // base64 MP3
   audioError?: string;
 };
@@ -69,35 +72,28 @@ export function formatSet(e: { weightKg: number | null; reps: number | null }): 
   return e.reps == null ? w : `${w} × ${e.reps}`;
 }
 
-/** Compact history the coach needs: today's sets, and the last earlier session per exercise. */
+/** History the coach needs, as data: today's sets, best set ever and last session per exercise. */
 export function buildContext(entries: Entry[], now = Date.now()) {
   const today = dayKey(now);
-  const todays = entries.filter((e) => dayKey(e.at) === today);
-  const lastSession: Record<string, { day: string; sets: string[] }> = {};
+  const records: Record<string, { w: number | null; r: number | null }> = {};
+  const last: Record<string, { day: string; sets: { w: number | null; r: number | null }[] }> = {};
   for (const e of [...entries].sort((a, b) => b.at - a.at)) {
     const day = dayKey(e.at);
     if (day === today) continue;
-    const cur = lastSession[e.exercise];
-    if (!cur) lastSession[e.exercise] = { day, sets: [formatSet(e)] };
-    else if (cur.day === day) cur.sets.unshift(formatSet(e));
+    const rec = records[e.exercise];
+    if (!rec || beats(e, { weightKg: rec.w, reps: rec.r })) records[e.exercise] = { w: e.weightKg, r: e.reps };
+    const cur = last[e.exercise];
+    if (!cur) last[e.exercise] = { day, sets: [{ w: e.weightKg, r: e.reps }] };
+    else if (cur.day === day) cur.sets.unshift({ w: e.weightKg, r: e.reps });
   }
-  // Best set ever per exercise before today, so the coach can call out a new record.
-  const records: Record<string, Entry> = {};
-  for (const e of entries) {
-    if (dayKey(e.at) === today) continue;
-    const cur = records[e.exercise];
-    if (!cur || (e.weightKg ?? 0) > (cur.weightKg ?? 0) || ((e.weightKg ?? 0) === (cur.weightKg ?? 0) && (e.reps ?? 0) > (cur.reps ?? 0))) {
-      records[e.exercise] = e;
-    }
-  }
+  const keep = <T,>(map: Record<string, T>) => Object.fromEntries(Object.entries(map).slice(0, 30));
   return {
-    records: Object.entries(records)
-      .slice(0, 20)
-      .map(([exercise, e]) => `${exercise}: ${formatSet(e)}`),
-    today: todays.slice(-20).map((e) => `${e.exercise}: ${formatSet(e)}`),
-    lastSession: Object.entries(lastSession)
-      .slice(0, 15)
-      .map(([exercise, s]) => `${exercise} on ${s.day}: ${s.sets.join(", ")}`),
+    today: entries
+      .filter((e) => dayKey(e.at) === today)
+      .slice(-20)
+      .map((e) => ({ ex: e.exercise, w: e.weightKg, r: e.reps })),
+    records: keep(records),
+    last: keep(last),
   };
 }
 
