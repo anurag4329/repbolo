@@ -21,6 +21,7 @@ Built for the Sarvam Year-End Hackathon 2026, track **Resolution 02: Hit the Gym
 | Ask "100 kilo ke liye kaunsi plates?" | Tells you what goes on each side of the bar |
 | Say "delete the last set" | Removes it |
 | Ask a training question | Answers in two or three spoken sentences |
+| Say "ghutne mein dard hai" or "chakkar aa raha hai" | Stops coaching and tells you to stop, rest and see a professional |
 | Finish | Gives a spoken recap: sets, total kilos, records, and where you stand on your weekly goal |
 
 It also keeps a weekly goal with a streak, a history of every session, and your personal records for each lift with an estimated one-rep max.
@@ -30,10 +31,11 @@ Everything you can say can also be typed, and the common phrases are tappable, s
 ## How one spoken turn works
 
 1. **Saaras v4** transcribes the clip, including mixed Hindi-English and spoken numbers. Exercise names are sent as key terms so it hears "Romanian deadlift" correctly. The recorder stops by itself when you stop talking.
-2. **Sarvam 105B** works out what you meant, using JSON-schema output: the intent (log, plan, swap, feel, plates, undo, question) and any sets.
-3. **The coaching rules** in `src/lib/coach.ts` decide what to say. Targets, rest times, records, swaps and plate loading are plain code, so the coach gives the same answer every time and never invents a number.
-4. **Mayura** puts the reply into everyday spoken Hindi, Tamil, Telugu or any other supported language, keeping gym words like "reps" and "set" in English.
-5. **Bulbul v4 Flash** speaks it.
+2. **Sarvam 105B** works out what you meant, using JSON-schema output: the intent (log, plan, swap, feel, plates, undo, question) and any sets. If it does not return usable JSON after one retry, or is rate limited, **GLM 5.3 Flash on Token Factory** takes the turn with the same schema.
+3. At the same moment, **Sarvam Prism** reads the same sentence and returns three calibrated probabilities: pain or injury now, feeling dizzy or unwell, and ordinary day-after soreness. Pain or dizziness above 0.6 overrides everything else; soreness does not. This takes about a tenth of a second and never depends on the chat model's wording.
+4. **The coaching rules** in `src/lib/coach.ts` decide what to say. Targets, rest times, records, swaps and plate loading are plain code, so the coach gives the same answer every time and never invents a number.
+5. **Mayura** puts the reply into everyday spoken Hindi, Tamil, Telugu or any other supported language, keeping gym words like "reps" and "set" in English.
+6. **Bulbul v4 Flash** speaks it.
 
 | Sarvam product | Model | Used for | Code |
 |---|---|---|---|
@@ -42,6 +44,8 @@ Everything you can say can also be typed, and the common phrases are tappable, s
 | Translation | `mayura:v1` | Putting the coach's words into the lifter's language | `translate()` |
 | Text to speech | `bulbul:v4-flash` | The coach's voice | `speak()` |
 | Document AI | `sarvam-vision-v1` | Reading a photo of a trainer's chart | `readDocument()` |
+| Sarvam Prism | `sarvam-prism` | Safety check on every turn: pain, dizziness, soreness | `decide()` |
+| Token Factory | `glm5.3-flash` | Backup for the chat step when Sarvam 105B fails | `chatJson()` |
 
 Three server routes call them, and the API key never leaves the server:
 
@@ -85,5 +89,5 @@ Your workout log is stored in your browser only. Audio and chart photos are sent
 
 - Swap weights between different exercises are estimates.
 - Plate loading assumes a 20 kg bar.
-- The coach does not give medical advice; if you mention pain it tells you to stop and see a professional.
+- The coach does not give medical advice; if you mention pain or dizziness it tells you to stop and see a professional. The check is a probability, so it can miss an unusual phrasing.
 - There are no accounts, so your log does not follow you to another device.

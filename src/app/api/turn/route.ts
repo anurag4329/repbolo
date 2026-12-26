@@ -14,7 +14,7 @@ import {
 } from "@/lib/coach";
 import { EXERCISES, LANGUAGE_NAMES, type TurnResult } from "@/lib/gym";
 import { bad, refuse } from "@/lib/guard";
-import { SarvamError, chatJson, chatText, sayIn, transcribe } from "@/lib/sarvam";
+import { SarvamError, chatJson, chatText, decide, sayIn, transcribe } from "@/lib/sarvam";
 
 export const maxDuration = 60;
 
@@ -96,6 +96,29 @@ ANSWER (question or other only)
 - Never mention personal records. Never give medical advice; if they mention pain or injury, tell them to stop that exercise and see a professional.
 - For "other", ask them to tell you a set with the exercise, weight and reps.`;
 
+// Sarvam Prism answers these as calibrated probabilities. Above the threshold the coach
+// stops coaching and says the same safe thing every time.
+const SAFETY_THRESHOLD = 0.6;
+const SAFETY = {
+  pain: {
+    ask: "Is the speaker saying that they feel pain, got hurt, or have an injury right now?",
+    yes: "They report pain, a pull, a strain or an injury (for example 'dard ho raha hai', 'my shoulder hurts', 'kamar mein khichav').",
+    no: "They report a set, ask a question, say the weight was heavy or easy, or anything else.",
+  },
+  unwell: {
+    ask: "Is the speaker saying that they feel dizzy, faint, light-headed, nauseous or unwell right now?",
+    yes: "They feel dizzy, faint or sick (for example 'chakkar aa raha hai', 'I feel dizzy', 'ulti jaisa lag raha hai').",
+    no: "Anything else, including being tired or a weight being heavy.",
+  },
+  sore: {
+    ask: "Is the speaker only describing ordinary muscle soreness or stiffness left over from an earlier workout?",
+    yes: "Normal day-after soreness or stiffness (for example 'legs are sore from yesterday', 'kal ke workout se body dukh rahi hai').",
+    no: "Pain during an exercise now, an injury, or anything not about soreness.",
+  },
+};
+const PAIN_TEXT = "Stop that exercise now. Do not push through pain. Rest it today, and see a doctor or a physiotherapist if it does not settle.";
+const UNWELL_TEXT = "Stop and sit down. Drink some water and rest. If you still feel dizzy, end the workout for today and see a doctor.";
+
 function readContext(raw: string): CoachContext {
   try {
     const c = JSON.parse(raw) as Partial<CoachContext>;
@@ -160,13 +183,21 @@ export async function POST(request: Request) {
     }
     if (!transcript) return bad("I did not catch anything. Try again a little louder.", 422);
 
-    const parsed = await chatJson<Parsed>(
-      [
-        { role: "system", content: SYSTEM },
-        { role: "user", content: `${stateFor(ctx)}\n\nThe lifter just said: "${transcript}"` },
-      ],
-      SCHEMA,
-    );
+    // Two readings of the same sentence, at once: Sarvam 105B works out what was meant,
+    // and Sarvam Prism gives a calibrated probability that the lifter is reporting pain.
+    const [parsed, safety] = await Promise.all([
+      chatJson<Parsed>(
+        [
+          { role: "system", content: SYSTEM },
+          { role: "user", content: `${stateFor(ctx)}\n\nThe lifter just said: "${transcript}"` },
+        ],
+        SCHEMA,
+      ),
+      decide(`A person in a gym, between sets, said: "${transcript}"`, SAFETY),
+    ]);
+    // Day-after soreness is normal and must not stop the workout; pain now, or feeling faint, must.
+    const unwell = (safety?.unwell ?? 0) >= SAFETY_THRESHOLD;
+    const inPain = (safety?.pain ?? 0) >= SAFETY_THRESHOLD && (safety?.sore ?? 0) < SAFETY_THRESHOLD;
 
     // Only a "log" turn carries sets. The model sometimes attaches a stray half-set to a
     // request like "the bench is taken"; its intent is the more reliable signal.
@@ -189,7 +220,12 @@ export async function POST(request: Request) {
     let adjust: TurnResult["adjust"];
     const feel: Feel | undefined = parsed.feel === "easy" || parsed.feel === "hard" ? parsed.feel : undefined;
 
-    if (entries.length) {
+    if (inPain || unwell) {
+      // Safety overrides coaching: no next target, no heavier weight, no answer from the model.
+      const warning = unwell ? UNWELL_TEXT : PAIN_TEXT;
+      if (!entries.length) intent = "other";
+      english = entries.length ? `I logged that set. ${warning}` : warning;
+    } else if (entries.length) {
       // Everything the coach says about a logged set comes from the rules, not the model.
       const reply = composeLogReply(entries, ctx, feel);
       english = reply.text;

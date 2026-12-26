@@ -1,19 +1,23 @@
-// Server-only client for the three Sarvam products RepBolo uses:
+// Server-only client for the Sarvam products RepBolo uses:
 //   Saaras v4 (speech to text), Sarvam 105B (chat), Mayura (translation),
-//   Bulbul v4 Flash (text to speech), Document AI (reading a photographed chart).
+//   Bulbul v4 Flash (text to speech), Document AI (reading a photographed chart),
+//   Sarvam Prism (yes/no safety decisions) and a Token Factory open-weight
+//   model as the backup when Sarvam 105B does not return usable JSON.
 // The key never leaves the server; every call goes through a route handler.
 
 const BASE = "https://api.sarvam.ai";
 
 export const STT_MODEL = "saaras:v4";
-export const CHAT_MODEL = "sarvam-105b";
+export const CHAT_MODEL = process.env.SARVAM_CHAT_MODEL || "sarvam-105b";
+export const BACKUP_CHAT_MODEL = "glm5.3-flash"; // Token Factory
+export const DECISION_MODEL = "sarvam-prism";
 export const TTS_MODEL = "bulbul:v4-flash";
 export const TRANSLATE_MODEL = "mayura:v1";
 export const DOCUMENT_MODEL = "sarvam-vision-v1";
 
 export class SarvamError extends Error {
   constructor(
-    public product: "stt" | "chat" | "tts" | "translate" | "document",
+    public product: "stt" | "chat" | "tts" | "translate" | "document" | "decide",
     public status: number,
     detail: string,
   ) {
@@ -93,15 +97,18 @@ export function closeJson(raw: string): string {
   return out + stack.reverse().join("");
 }
 
-/** Sarvam 105B: chat completion constrained to a JSON schema. */
+/** Sarvam 105B, then a Token Factory model: chat completion constrained to a JSON schema. */
 export async function chatJson<T>(
   messages: ChatMessage[],
   schema: { name: string; schema: Record<string, unknown> },
 ): Promise<T> {
   const k = key();
   let lastRaw = "";
-  // The model occasionally returns cut-off JSON; one retry clears it almost every time.
-  for (let attempt = 0; attempt < 2; attempt++) {
+  // Sarvam 105B occasionally returns cut-off JSON; one retry clears it almost every time.
+  // If it still fails, or is rate limited or down, a Token Factory model takes the turn.
+  const models = [CHAT_MODEL, CHAT_MODEL, BACKUP_CHAT_MODEL];
+  for (let attempt = 0; attempt < models.length; attempt++) {
+    const last = attempt === models.length - 1;
     const res = await fetch(`${BASE}/v2/chat/completions`, {
       method: "POST",
       headers: {
@@ -110,7 +117,7 @@ export async function chatJson<T>(
         "content-type": "application/json",
       },
       body: JSON.stringify({
-        model: CHAT_MODEL,
+        model: models[attempt],
         messages,
         // Reasoning tokens count toward max_tokens, so leave headroom.
         max_tokens: 2000,
@@ -122,7 +129,13 @@ export async function chatJson<T>(
       }),
       signal: AbortSignal.timeout(30_000),
     });
-    if (!res.ok) await fail("chat", res);
+    if (!res.ok) {
+      if (!last && (res.status === 429 || res.status >= 500)) {
+        console.error(`[sarvam] ${models[attempt]} answered ${res.status} (attempt ${attempt + 1})`);
+        continue;
+      }
+      await fail("chat", res);
+    }
     const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
     lastRaw = (data.choices?.[0]?.message?.content ?? "").replace(/^```(?:json)?\s*|\s*```$/g, "").trim();
     try {
@@ -132,11 +145,44 @@ export async function chatJson<T>(
       try {
         return JSON.parse(closeJson(lastRaw)) as T;
       } catch {
-        console.error(`[sarvam] chat returned invalid JSON (attempt ${attempt + 1})`);
+        console.error(`[sarvam] ${models[attempt]} returned invalid JSON (attempt ${attempt + 1})`);
       }
     }
   }
   throw new SarvamError("chat", 502, `model did not return JSON: ${lastRaw.slice(0, 120)}`);
+}
+
+/**
+ * Sarvam Prism: the probability that a yes/no statement is true of the text.
+ * It returns calibrated probabilities and no prose, so there is nothing to parse.
+ * Returns null if Prism cannot be reached; callers treat that as "no decision".
+ */
+export async function decide(state: string, questions: Record<string, { ask: string; yes: string; no: string }>): Promise<Record<string, number> | null> {
+  try {
+    const res = await fetch(`${BASE}/v2/systemone`, {
+      method: "POST",
+      headers: { "api-subscription-key": key(), "content-type": "application/json" },
+      body: JSON.stringify({
+        model: DECISION_MODEL,
+        state,
+        questions: Object.fromEntries(
+          Object.entries(questions).map(([id, q]) => [id, { type: "noul", instructions: q.ask, criteria: { true: q.yes, false: q.no } }]),
+        ),
+      }),
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!res.ok) {
+      console.error(`[sarvam] prism answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
+      return null;
+    }
+    const data = (await res.json()) as { answers?: Record<string, { noul?: number }> };
+    const out: Record<string, number> = {};
+    for (const id of Object.keys(questions)) out[id] = data.answers?.[id]?.noul ?? 0;
+    return out;
+  } catch (e) {
+    console.error("[sarvam] prism unreachable", e instanceof Error ? e.message : e);
+    return null;
+  }
 }
 
 /** Sarvam 105B: plain short answer, used when the coach needs to answer a question. */
