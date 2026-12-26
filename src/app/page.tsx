@@ -213,6 +213,8 @@ export default function Home() {
         setTab("today");
       }
       if (turn.intent === "plan") setTab("today");
+      // Pain or dizziness: the countdown to the next set no longer applies.
+      if (turn.stop) clearRest();
 
       // "The bench is taken": put the replacement into today's plan and the running session.
       let running = s;
@@ -241,7 +243,7 @@ export default function Home() {
         setSession(running);
       }
 
-      if (s && turn.entries.length) {
+      if (s && turn.entries.length && !turn.stop) {
         const step = stepOf(s);
         const recordNames = records.map((e) => e.exercise);
         if (!step.next) {

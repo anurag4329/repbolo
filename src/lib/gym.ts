@@ -17,6 +17,7 @@ export type TurnResult = {
   nextReps?: number; // in a guided session: adjusted target for the next set
   swap?: { from: string; to: { exercise: string; sets: number; reps: number; weightKg: number | null } }; // "the bench is taken"
   adjust?: { exercise: string; weightKg: number | null; reps: number }; // "that was easy" / "too heavy"
+  stop?: boolean; // the lifter reported pain or dizziness: no rest countdown, no next target
   audio: string | null; // base64 MP3
   audioError?: string;
 };

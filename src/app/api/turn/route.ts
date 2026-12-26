@@ -298,6 +298,7 @@ export async function POST(request: Request) {
       nextReps,
       swap,
       adjust,
+      stop: inPain || unwell || undefined,
       audio: spoken.audio,
       audioError: spoken.audioError,
     };
