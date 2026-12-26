@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PitchMore, PitchTop } from "@/components/Pitch";
 import { History, Records } from "@/components/Progress";
 import { HabitCard, PlanCard, SessionCard, SummaryCard } from "@/components/Train";
-import { buildPlan, habit, platesFor, type Plan, type PlanItem, type Recap, type SessionStep } from "@/lib/coach";
+import { buildPlan, habit, isBarbell, platesFor, type Plan, type PlanItem, type Recap, type SessionStep } from "@/lib/coach";
 import { LANGUAGES, beats, buildContext, dayKey, formatSet, type Entry, type TurnResult } from "@/lib/gym";
 import { shrinkPhoto } from "@/lib/image";
 import { addEntries, currentEntries, loadDemo, removeEntry, setChartPlan, setGoal, useChartPlan, useEntries, useGoal, useToday } from "@/lib/store";
@@ -296,6 +296,10 @@ export default function Home() {
     const text = typed.trim();
     if (!text || busy || recorder.recording) return;
     setTyped("");
+    sendText(text);
+  }
+
+  function sendText(text: string) {
     const body = new FormData();
     body.append("text", text);
     void send(body);
@@ -336,6 +340,10 @@ export default function Home() {
         ? "Tap and say “done”, or the reps you got"
         : "Tap and say your set";
   const sessionStep = session ? stepOf(session) : null;
+  // Things worth saying right now. Tapping one sends it, so the app can be tried without a microphone.
+  const hints = sessionStep
+    ? ["done", "easy tha", "bahut bhaari tha", `${sessionStep.exercise} khaali nahi hai`, ...(isBarbell(sessionStep.exercise) ? ["kaunsi plates lagaun?"] : [])]
+    : ["bench press 60 kilo 8 reps", "aaj kya karna hai?", "100 kilo ke liye kaunsi plates?", ...(todayGroups.length ? ["easy tha", "delete the last set"] : [])];
 
   return (
     <div className="mx-auto grid w-full max-w-6xl flex-1 gap-10 px-5 py-8 lg:grid-cols-[minmax(0,1fr)_420px] lg:gap-x-16 lg:gap-y-10 lg:py-14">
@@ -411,11 +419,20 @@ export default function Home() {
           <p className="text-sm text-zinc-300" aria-live="polite">
             {micLabel}
           </p>
-          {!session && (
-            <p className="text-center text-xs text-zinc-500">
-              Try: &ldquo;bench press साठ kilo आठ reps&rdquo;, &ldquo;bench khaali nahi hai&rdquo;, &ldquo;easy tha&rdquo; or &ldquo;60 kilo ke liye kaunsi plates?&rdquo;
-            </p>
-          )}
+          <div className="flex flex-wrap items-center justify-center gap-1.5">
+            <span className="text-xs text-zinc-500">Say, or tap to try:</span>
+            {hints.map((h) => (
+              <button
+                key={h}
+                type="button"
+                disabled={busy || recorder.recording}
+                onClick={() => sendText(h)}
+                className="rounded-full border border-zinc-700 px-2.5 py-1 text-xs text-zinc-300 transition hover:border-lime-400 hover:text-lime-300 disabled:opacity-40"
+              >
+                &ldquo;{h}&rdquo;
+              </button>
+            ))}
+          </div>
         </section>
 
         <form onSubmit={submitTyped} className="flex gap-2">

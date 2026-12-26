@@ -1,28 +1,63 @@
 # RepBolo
 
-**Say your set. Your coach does the rest.**
+**The gym coach you talk to.**
 
-RepBolo is a hands-free gym partner. Between sets you say what you just did, in the way you actually talk ("bench press साठ kilo आठ reps"), and it logs the set, tells you out loud what to aim for next, and starts your rest timer. No typing with chalky hands.
+Live: https://repbolo.vercel.app
+
+RepBolo plans today's workout, leads you through it out loud, and changes it when you tell it something: the bench is taken, the set was easy, the weight was too heavy. You talk the way you actually talk in the gym ("bench press साठ kilo आठ reps", "bench khaali nahi hai") and your phone stays in your pocket.
 
 Built for the Sarvam Year-End Hackathon 2026, track **Resolution 02: Hit the Gym**.
 
-## How it works
+## What it does
 
-1. You tap the mic and speak for a few seconds.
-2. **Saaras v4** transcribes it, including mixed Hindi-English and spoken numbers. Exercise names are passed as key terms so it hears "Romanian deadlift" correctly.
-3. **Sarvam 105B** turns the sentence into structured sets (exercise, kilograms, reps) and writes a one-line coaching reply from your history, using JSON-schema output.
-4. **Mayura** puts the coach's line into everyday spoken Hindi, Tamil, Telugu, Bengali or any of the other supported languages.
+| You | RepBolo |
+|---|---|
+| Ask "aaj kya karna hai?" | Reads out today's plan, built from the routine you have been following |
+| Photograph the chart your trainer wrote | Reads it with Document AI and makes it today's plan |
+| Tap "Start guided session" | Calls each set, says which plates to load, times your rest and tells you when to go |
+| Say "done", or the reps you got | Logs the set and gives the next target |
+| Say "bench khaali nahi hai" | Swaps in an equivalent exercise at a sensible weight |
+| Say "easy tha" or "bahut bhaari tha" | Adds weight to the next set, or takes some off |
+| Ask "100 kilo ke liye kaunsi plates?" | Tells you what goes on each side of the bar |
+| Say "delete the last set" | Removes it |
+| Ask a training question | Answers in two or three spoken sentences |
+| Finish | Gives a spoken recap: sets, total kilos, records, and where you stand on your weekly goal |
+
+It also keeps a weekly goal with a streak, a history of every session, and your personal records for each lift with an estimated one-rep max.
+
+Everything you can say can also be typed, and the common phrases are tappable, so the app can be tried without a microphone. "See it with sample history" loads three weeks of example sessions.
+
+## How one spoken turn works
+
+1. **Saaras v4** transcribes the clip, including mixed Hindi-English and spoken numbers. Exercise names are sent as key terms so it hears "Romanian deadlift" correctly. The recorder stops by itself when you stop talking.
+2. **Sarvam 105B** works out what you meant, using JSON-schema output: the intent (log, plan, swap, feel, plates, undo, question) and any sets.
+3. **The coaching rules** in `src/lib/coach.ts` decide what to say. Targets, rest times, records, swaps and plate loading are plain code, so the coach gives the same answer every time and never invents a number.
+4. **Mayura** puts the reply into everyday spoken Hindi, Tamil, Telugu or any other supported language, keeping gym words like "reps" and "set" in English.
 5. **Bulbul v4 Flash** speaks it.
-6. The set lands in today's log and a rest timer starts.
 
-| Sarvam product | Model | Where |
-|---|---|---|
-| Speech to text | `saaras:v4` | `src/lib/sarvam.ts` `transcribe()` |
-| Chat | `sarvam-105b` | `src/lib/sarvam.ts` `chatJson()` |
-| Translation | `mayura:v1` | `src/lib/sarvam.ts` `translate()` |
-| Text to speech | `bulbul:v4-flash` | `src/lib/sarvam.ts` `speak()` |
+| Sarvam product | Model | Used for | Code |
+|---|---|---|---|
+| Speech to text | `saaras:v4` | Hearing the lifter | `transcribe()` in `src/lib/sarvam.ts` |
+| Chat | `sarvam-105b` | Understanding the sentence; answering questions; structuring a chart | `chatJson()`, `chatText()` |
+| Translation | `mayura:v1` | Putting the coach's words into the lifter's language | `translate()` |
+| Text to speech | `bulbul:v4-flash` | The coach's voice | `speak()` |
+| Document AI | `sarvam-vision-v1` | Reading a photo of a trainer's chart | `readDocument()` |
 
-All four are called from one server route, `src/app/api/turn/route.ts`. The API key stays on the server.
+Three server routes call them, and the API key never leaves the server:
+
+- `src/app/api/turn/route.ts`: one spoken or typed turn
+- `src/app/api/say/route.ts`: the coach speaking on its own (announcing a set, ending a rest, the recap)
+- `src/app/api/chart/route.ts`: a chart photo to a plan
+
+## The coaching rules
+
+- **Progression:** heavy compound lifts work in 5 to 8 reps, everything else in 8 to 12. Reach the top of the range and the weight goes up one step (5 kg for squat, deadlift and leg press; 2.5 kg otherwise) and the reps drop back.
+- **Rest:** 150 seconds for heavy lifts, 90 for the rest, 45 for bodyweight and core.
+- **Records:** a set is a record only if it beats every earlier set of that exercise.
+- **Today's plan:** the next routine in your own rotation, each target moved on by the progression rule. With no history, a light three-exercise starter.
+- **Swaps:** exercises are grouped into families that train the same muscles. The replacement weight comes from your last session on that exercise, or from a rough ratio that the coach says is an estimate.
+- **Easy or too heavy:** one weight step up, or about a tenth off.
+- **Plates:** for a 20 kg bar, from 25, 20, 15, 10, 5, 2.5 and 1.25 kg plates.
 
 ## Languages
 
@@ -38,12 +73,17 @@ cp .env.example .env.local   # then put your key in SARVAM_API_KEY
 npm run dev
 ```
 
-Open http://localhost:3000, allow the microphone, and say a set. You can also type one.
+Open http://localhost:3000, allow the microphone, and say a set. You can also type one or tap a suggestion.
+
+Optional settings in `.env.local`: `SARVAM_DAILY_CAP` (requests a day, default 600) and `SARVAM_DISABLED=1` to switch the voice routes off.
 
 ## Privacy
 
-Your workout log is stored in your browser only. Audio is sent to Sarvam to be transcribed and is not stored by RepBolo.
+Your workout log is stored in your browser only. Audio and chart photos are sent to Sarvam to be read and are not stored by RepBolo.
 
-## Status
+## Limits
 
-Day 1: the core loop (speak, log, spoken coaching, rest timer) works end to end. See `docs/SPEC.md` for the plan.
+- Swap weights between different exercises are estimates.
+- Plate loading assumes a 20 kg bar.
+- The coach does not give medical advice; if you mention pain it tells you to stop and see a professional.
+- There are no accounts, so your log does not follow you to another device.

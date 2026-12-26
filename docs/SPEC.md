@@ -12,23 +12,25 @@ RepBolo makes tracking one spoken sentence, in the way Indian gym-goers actually
 
 ## 2. Scope
 
-**Done on day 1**
+**Built**
 
-- Tap to record, or type, one sentence
+- Tap to record, or type or tap a suggestion; the recorder stops when you stop talking
 - Transcription, structured logging, spoken coaching reply, rest timer
-- Today's log grouped by exercise, with tap-to-remove
-- Nine languages selectable; log stored in the browser
-- Per-visitor and daily caps, kill switch, speech cache
+- Today's plan from the lifter's own rotation, or from a photo of a trainer's chart
+- Guided session: spoken set announcements, plate loading, rest timer, spoken recap
+- Voice requests: plan, undo, equipment swap, "easy" or "too heavy", plate loading, questions
+- Weekly goal, streak and four-week grid
+- History by day and personal records per exercise
+- Sample history so a judge sees progress without lifting anything
+- Eleven languages selectable; log stored in the browser
+- Per-visitor and daily caps, kill switch, speech and translation caches
 
 **Still to build**
 
-- History view: past sessions by day, personal records per exercise
-- Streak and weekly consistency (the "habit" in the track description)
-- Spoken weekly recap: sessions, total volume, biggest improvement, the day you usually skip
-- "What should I do today?" by voice: a short plan from recent sessions
-- Seeded demo history so a judge sees progress, records and a recap without lifting anything
-- Landing section explaining the product in ten seconds
-- Undo by voice ("delete last set")
+- "I only have 30 minutes": trim today's plan to the lifts that matter most
+- Plateau detection with a lighter week
+- A session report to share with a trainer, in the trainer's language
+- Hands-free session (listen again after the coach speaks)
 
 **Out**
 
@@ -38,29 +40,32 @@ RepBolo makes tracking one spoken sentence, in the way Indian gym-goers actually
 
 ## 3. Sarvam integration
 
-All calls are made server-side in `src/lib/sarvam.ts` from `src/app/api/turn/route.ts`.
+All calls are made server-side in `src/lib/sarvam.ts` from the routes in `src/app/api`.
 
 | Step | Product | Model | Notes |
 |---|---|---|---|
-| Hear | Speech to text | `saaras:v4` | `mode=codemix`; exercise names sent as `keyterms` (max 50); 30-second limit, recorder stops at 20 |
-| Understand and coach | Chat | `sarvam-105b` | JSON-schema output: intent, sets, coach line, rest seconds |
-| Speak | Text to speech | `bulbul:v4-flash` | One or two sentences, MP3, cached by text |
-
-Three products for the full 30 leaderboard points. A fourth (Document AI to read a printed workout plan or a trainer's handwritten chart) is a possible stretch, but only if it earns its place.
+| Hear | Speech to text | `saaras:v4` | `mode=codemix`; exercise names sent as `keyterms` (max 50); 30-second limit, recorder stops at 15 |
+| Understand | Chat | `sarvam-105b` | JSON-schema output: intent, sets, feel, answer. One retry and a repair step for cut-off JSON |
+| Decide | none | none | Rules in `src/lib/coach.ts` write the reply in plain English |
+| Translate | Translation | `mayura:v1` | `modern-colloquial` mode; cached |
+| Speak | Text to speech | `bulbul:v4-flash` | MP3, cached by text |
+| Read a chart | Document AI | `sarvam-vision-v1` | Parse job on one photo, then `sarvam-105b` structures it into a plan |
 
 ## 4. Architecture
 
 - Next.js 16 (App Router), TypeScript, Tailwind; deploy on Vercel
-- One server route, `POST /api/turn`: audio or text in; transcript, sets, coach text and audio out
+- `POST /api/turn`: audio or text in; transcript, sets, coach text and audio out
+- `POST /api/say`: the coach speaking on its own; the client sends what happened, never the words
+- `POST /api/chart`: a chart photo in, a plan out
 - Client state in `localStorage` through `src/lib/store.ts`; the client sends a compact history summary with each turn so the coach can compare with the last session
 - No database, no auth
 
 ## 5. Credit guards
 
 - Speech cache keyed by text, language and speaker
-- 40 turns per visitor per hour; daily cap from `SARVAM_DAILY_CAP` (default 600)
+- 60 turns per visitor per hour; daily cap from `SARVAM_DAILY_CAP` (default 600)
 - `SARVAM_DISABLED=1` pauses live voice and leaves the log usable
-- Coach replies capped at two sentences; recordings capped at 20 seconds
+- Coach replies capped at two sentences; recordings capped at 15 seconds
 - The demo history is static data and costs nothing
 
 A turn costs roughly ₹0.25 at published prices (a few seconds of speech in, about 100 characters of speech out, a small chat call).

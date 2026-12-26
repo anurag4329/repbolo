@@ -20,8 +20,9 @@ export function PitchTop({ onSample }: { onSample: () => void }) {
         you <span className="text-lime-400">talk</span> to.
       </h1>
       <p className="mt-5 max-w-xl text-base leading-relaxed text-zinc-300 sm:text-lg">
-        Gym resolutions fade when tracking feels like homework. With RepBolo you just say what you lifted, in Hindi,
-        English or a mix. It logs the set, tells you out loud what to aim for next, and shows you getting stronger.
+        Gym resolutions fade when tracking feels like homework. RepBolo plans today&rsquo;s workout, leads you through it
+        out loud, and changes it when you say the bench is taken or the set was too heavy. In Hindi, English or a mix,
+        with your phone in your pocket.
       </p>
       <div className="mt-6 flex flex-wrap gap-3">
         <a
@@ -105,11 +106,12 @@ export function PitchMore() {
         <audio ref={coach} src="/example-coach.mp3" preload="none" onEnded={() => setStep("idle")} />
       </div>
 
-      <ol className="grid gap-5 sm:grid-cols-3">
+      <ol className="grid gap-x-8 gap-y-6 sm:grid-cols-2">
         {[
-          ["Say it", "Tap the mic between sets and talk the way you normally do. Mixed Hindi-English and spoken numbers are fine."],
-          ["It logs and coaches", "Your set is saved with exercise, weight and reps, and the coach answers in your language with the next target."],
-          ["Watch yourself improve", "Every session, your best lifts and your trend for each exercise, kept on your phone."],
+          ["Get today's plan", "Built from what you have been lifting, or read from a photo of the chart your trainer wrote. Ask “aaj kya karna hai?” to hear it."],
+          ["Let the coach lead", "Start a guided session. The coach calls each set, says which plates to load, times your rest and tells you when to go."],
+          ["Talk back, it adapts", "“Bench khaali nahi hai” swaps the exercise. “Easy tha” adds weight to the next set. “Bahut bhaari” takes some off."],
+          ["Keep the habit", "A weekly goal and streak, every session saved, and your records for each lift. All of it stays on your phone."],
         ].map(([title, body], i) => (
           <li key={title}>
             <p className="font-display text-3xl font-bold text-zinc-700">{i + 1}</p>
@@ -127,7 +129,8 @@ export function PitchMore() {
           ))}
         </p>
         <p className="mt-4 text-xs text-zinc-500">
-          Built with Sarvam AI: Saaras v4 listens, Sarvam 105B understands, Mayura translates, Bulbul v4 Flash speaks.
+          Built with Sarvam AI: Saaras v4 listens, Sarvam 105B understands, Mayura translates, Bulbul v4 Flash speaks,
+          Document AI reads your chart.
         </p>
       </div>
     </section>

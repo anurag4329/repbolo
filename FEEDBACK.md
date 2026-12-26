@@ -17,3 +17,6 @@ Notes collected while building, for the hackathon feedback form.
 - `sarvam-105b` with a strict JSON schema: when asked to write one field in a chosen Indian language while the user input is romanised Hinglish, it replied in romanised Hinglish for English and Hindi targets and returned an empty string for Tamil. Workaround: generate in English, translate with `mayura:v1`.
 - `mayura:v1` in `modern-colloquial` mode keeps gym words such as "reps", "set" and "kg" in English inside Hindi and Tamil output, which is exactly right for speech.
 - End to end (Saaras, 105B, Mayura, Bulbul in sequence) takes about 2.5 seconds for a five-second clip.
+- `sarvam-105b` with a strict JSON schema sometimes returns JSON that stops before the closing braces (about a quarter of first attempts in one run of 40). A retry plus closing the open brackets fixes it, but `finish_reason` did not make the cut-off obvious.
+- `mayura:v1` mistranslated a few short English coaching phrases: "two and a half minutes" in Hindi, "Rest is over" in Tamil (it became "the remainder is finished"), and "set 2 of 3" in Hindi (it became "do 2 of 3 sets"). Plain seconds and "break" translate correctly.
+- Document AI parsed a one-page printed workout chart in about two seconds, and the block reading order was correct.
