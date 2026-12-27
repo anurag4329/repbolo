@@ -95,7 +95,7 @@ export function NoteCard({ day, lang, note, disabled }: { day: string; lang: str
   }
 
   return (
-    <section className="rounded-2xl border border-zinc-800 p-4">
+    <section id="note" className="scroll-mt-4 rounded-2xl border border-zinc-800 p-4">
       <div className="flex items-baseline justify-between gap-3">
         <p className="font-semibold">Training note</p>
         <p className="text-[11px] text-zinc-500">Sarvam Dictate</p>

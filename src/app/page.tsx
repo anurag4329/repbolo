@@ -620,6 +620,63 @@ export default function Home() {
           </div>
         </section>
 
+        {!session && plan && (
+          <nav aria-label="What your coach can do" className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={busy || recorder.recording || reading || !plan.items.length}
+              onClick={() => {
+                setHandsFree(true);
+                startSession();
+              }}
+              className="rounded-xl bg-lime-400 px-3 py-2.5 text-left text-zinc-950 transition hover:bg-lime-300 disabled:opacity-50"
+            >
+              <span className="block text-sm font-bold">Hands-free workout</span>
+              <span className="block text-[11px] leading-tight text-zinc-800">Phone down. Say “done” after each set</span>
+            </button>
+            <label
+              className={`cursor-pointer rounded-xl border border-zinc-700 px-3 py-2.5 text-left transition hover:border-lime-400 ${busy || reading ? "pointer-events-none opacity-50" : ""}`}
+            >
+              <span className="block text-sm font-bold text-zinc-100">{reading ? "Reading your chart…" : "Photo of your chart"}</span>
+              <span className="block text-[11px] leading-tight text-zinc-400">Your trainer’s plan becomes today’s workout</span>
+              <input
+                type="file"
+                accept="image/jpeg,image/png"
+                className="sr-only"
+                disabled={busy || reading}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (file) void readChart(file);
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              disabled={busy || recorder.recording}
+              onClick={() => {
+                setTab("today");
+                void say({ kind: "plan", plan });
+              }}
+              className="rounded-xl border border-zinc-700 px-3 py-2.5 text-left transition hover:border-lime-400 disabled:opacity-50"
+            >
+              <span className="block text-sm font-bold text-zinc-100">Today’s plan</span>
+              <span className="block text-[11px] leading-tight text-zinc-400">Hear what to do and how heavy</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTab("today");
+                setTimeout(() => document.getElementById("note")?.scrollIntoView({ behavior: "smooth", block: "center" }), 50);
+              }}
+              className="rounded-xl border border-zinc-700 px-3 py-2.5 text-left transition hover:border-lime-400"
+            >
+              <span className="block text-sm font-bold text-zinc-100">Training note</span>
+              <span className="block text-[11px] leading-tight text-zinc-400">Speak a diary entry for today</span>
+            </button>
+          </nav>
+        )}
+
         <form onSubmit={submitTyped} className="flex gap-2">
           <input
             value={typed}
@@ -685,7 +742,7 @@ export default function Home() {
                   }}
                 />
               )}
-              {today && !session && (todayGroups.length > 0 || notes[today]) && <NoteCard day={today} lang={lang} note={notes[today]} disabled={busy || recorder.recording} />}
+              {today && !session && <NoteCard day={today} lang={lang} note={notes[today]} disabled={busy || recorder.recording} />}
               {habitStats && <HabitCard habit={habitStats} onGoal={setGoal} />}
               {todayGroups.length === 0 ? (
                 <p className="text-sm text-zinc-500">Nothing logged today yet. Your first set is one sentence away.</p>
