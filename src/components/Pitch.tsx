@@ -10,7 +10,7 @@ const EXAMPLE_COACH =
 type Step = "idle" | "you" | "coach";
 
 /** Headline, one-line pitch and the two calls to action. */
-export function PitchTop({ onSample }: { onSample: () => void }) {
+export function PitchTop({ onSample, onStart }: { onSample: () => void; onStart: () => void }) {
   return (
     <section className="lg:pt-6">
       <p className="text-xs font-semibold uppercase tracking-[0.2em] text-lime-400">New Year resolution 02 · Hit the gym</p>
@@ -25,12 +25,13 @@ export function PitchTop({ onSample }: { onSample: () => void }) {
         with your phone in your pocket.
       </p>
       <div className="mt-6 flex flex-wrap gap-3">
-        <a
-          href="#coach"
-          className="rounded-full bg-lime-400 px-5 py-2.5 text-sm font-bold text-zinc-950 transition hover:bg-lime-300 lg:hidden"
+        <button
+          type="button"
+          onClick={onStart}
+          className="rounded-full bg-lime-400 px-5 py-2.5 text-sm font-bold text-zinc-950 transition hover:bg-lime-300"
         >
-          Say your first set
-        </a>
+          Start a guided workout
+        </button>
         <button
           type="button"
           onClick={onSample}

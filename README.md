@@ -4,7 +4,7 @@
 
 Live: https://repbolo.vercel.app
 
-RepBolo plans today's workout, leads you through it out loud, and changes it when you tell it something: the bench is taken, the set was easy, the weight was too heavy. You talk the way you actually talk in the gym ("bench press साठ kilo आठ reps", "bench khaali nahi hai") and your phone stays in your pocket.
+RepBolo is a coach called Josh who plans today's workout, leads you through it out loud, and changes it when you tell it something: the bench is taken, the set was easy, the weight was too heavy. You talk the way you actually talk in the gym ("bench press साठ kilo आठ reps", "bench khaali nahi hai") and your phone stays in your pocket.
 
 Built for the Sarvam Year-End Hackathon 2026, track **Resolution 02: Hit the Gym**.
 
@@ -15,27 +15,36 @@ Built for the Sarvam Year-End Hackathon 2026, track **Resolution 02: Hit the Gym
 | Ask "aaj kya karna hai?" | Reads out today's plan, built from the routine you have been following |
 | Photograph the chart your trainer wrote | Reads it with Document AI and makes it today's plan |
 | Tap "Start guided session" | Calls each set, says which plates to load, times your rest and tells you when to go |
+| Switch on Hands-free | Keeps listening through the session, so you say "done" after each set and never touch the phone |
 | Say "done", or the reps you got | Logs the set and gives the next target |
 | Say "bench khaali nahi hai" | Swaps in an equivalent exercise at a sensible weight |
 | Say "easy tha" or "bahut bhaari tha" | Adds weight to the next set, or takes some off |
+| Say "last rep mushkil tha" | Holds the weight: no increase until the set is clean |
+| Say "sirf 30 minute hain" | Shortens today's plan to fit, keeping the big lifts and cutting sets before dropping an exercise |
 | Ask "100 kilo ke liye kaunsi plates?" | Tells you what goes on each side of the bar |
+| Ask "mera bench max kitna hai?" | Estimates your one-rep max from sets you have logged |
 | Say "delete the last set" | Removes it |
 | Ask a training question | Answers in two or three spoken sentences |
 | Say "ghutne mein dard hai" or "chakkar aa raha hai" | Stops coaching and tells you to stop, rest and see a professional |
 | Finish | Gives a spoken recap: sets, total kilos, records, and where you stand on your weekly goal |
+| Hit a personal record | Makes a picture of it to save or share, drawn in your browser |
 
-It also keeps a weekly goal with a streak, a history of every session, and your personal records for each lift with an estimated one-rep max.
+It also keeps a weekly goal with a streak, a history of every session, and your personal records for each lift with an estimated one-rep max. When a lift has not improved for three sessions, the next plan takes about a tenth off the weight and says why.
+
+Josh says one short line at the moments that matter: a record, the last set of an exercise, a set that fell short, your first workout after a gap. The lines are fixed text in `src/lib/coach.ts`, not written by a model.
 
 Everything you can say can also be typed, and the common phrases are tappable, so the app can be tried without a microphone. "See it with sample history" loads three weeks of example sessions.
 
 ## How one spoken turn works
 
 1. **Saaras v4** transcribes the clip, including mixed Hindi-English and spoken numbers. Exercise names are sent as key terms so it hears "Romanian deadlift" correctly. The recorder stops by itself when you stop talking.
-2. **Sarvam 105B** works out what you meant, using JSON-schema output: the intent (log, plan, swap, feel, plates, undo, question) and any sets. If it does not return usable JSON after one retry, or is rate limited, **GLM 5.3 Flash on Token Factory** takes the turn with the same schema.
+2. **Sarvam 105B** works out what you meant, using JSON-schema output: the intent (log, plan, swap, feel, plates, trim, max, undo, question) and any sets. If it does not return usable JSON after one retry, or is rate limited, **GLM 5.3 Flash on Token Factory** takes the turn with the same schema.
 3. At the same moment, **Sarvam Prism** reads the same sentence and returns three calibrated probabilities: pain or injury now, feeling dizzy or unwell, and ordinary day-after soreness. Pain or dizziness above 0.6 overrides everything else; soreness does not. This takes about a tenth of a second and never depends on the chat model's wording.
 4. **The coaching rules** in `src/lib/coach.ts` decide what to say. Targets, rest times, records, swaps and plate loading are plain code, so the coach gives the same answer every time and never invents a number.
 5. **Mayura** puts the reply into everyday spoken Hindi, Tamil, Telugu or any other supported language, keeping gym words like "reps" and "set" in English.
 6. **Bulbul v4 Flash** speaks it.
+
+Under every reply the app shows which Sarvam models handled that turn and how long each took, measured on the server.
 
 | Sarvam product | Model | Used for | Code |
 |---|---|---|---|
@@ -58,9 +67,12 @@ Three server routes call them, and the API key never leaves the server:
 - **Progression:** heavy compound lifts work in 5 to 8 reps, everything else in 8 to 12. Reach the top of the range and the weight goes up one step (5 kg for squat, deadlift and leg press; 2.5 kg otherwise) and the reps drop back.
 - **Rest:** 150 seconds for heavy lifts, 90 for the rest, 45 for bodyweight and core.
 - **Records:** a set is a record only if it beats every earlier set of that exercise.
+- **One-rep max:** Epley's formula, weight × (1 + reps ÷ 30), on your best logged set of 12 reps or fewer. Higher-rep sets are ignored because the estimate stops being reliable.
+- **Stalls:** the same best set in the last two sessions, and no better than the one before, means the next plan uses about 90% of that weight.
+- **Short on time:** each set is counted as 40 seconds plus its rest. Heavy compound lifts are kept first, and an exercise drops to two sets before it is dropped altogether.
 - **Today's plan:** the next routine in your own rotation, each target moved on by the progression rule. With no history, a light three-exercise starter.
 - **Swaps:** exercises are grouped into families that train the same muscles. The replacement weight comes from your last session on that exercise, or from a rough ratio that the coach says is an estimate.
-- **Easy or too heavy:** one weight step up, or about a tenth off.
+- **Easy, too heavy, or a tough last rep:** one weight step up, about a tenth off, or the same weight again.
 - **Plates:** for a 20 kg bar, from 25, 20, 15, 10, 5, 2.5 and 1.25 kg plates.
 
 ## Languages

@@ -10,7 +10,7 @@ export const maxDuration = 60;
 // route cannot be used to make the coach say arbitrary text.
 
 type Body =
-  | { kind: "announce"; lang: string; step: Omit<SessionStep, "next">; first?: boolean }
+  | { kind: "announce"; lang: string; step: Omit<SessionStep, "next">; first?: boolean; awayDays?: number }
   | { kind: "go"; lang: string }
   | { kind: "plan"; lang: string; plan: Plan }
   | { kind: "recap"; lang: string; recap: Recap };
@@ -23,12 +23,12 @@ function compose(b: Body): string | null {
   if (b.kind === "announce") {
     const s = b.step;
     if (!s || !name(s.exercise) || !(s.weightKg == null || num(s.weightKg, 0.5, 700)) || !num(s.reps, 1, 200) || !num(s.setNo, 1, 20) || !num(s.totalSets, 1, 20)) return null;
-    return composeAnnounce(s, !!b.first);
+    return composeAnnounce(s, !!b.first, num(b.awayDays, 0, 3650) ? Math.floor(b.awayDays!) : 0);
   }
   if (b.kind === "plan") {
     const items = b.plan?.items;
     if (!Array.isArray(items) || items.length > 8 || !name(b.plan.title)) return null;
-    if (!items.every((i) => name(i.exercise) && num(i.sets, 1, 20) && num(i.reps, 1, 200) && (i.weightKg == null || num(i.weightKg, 0.5, 700)))) return null;
+    if (!items.every((i) => name(i.exercise) && num(i.sets, 1, 20) && num(i.reps, 1, 200) && (i.weightKg == null || num(i.weightKg, 0.5, 700)) && (i.note == null || i.note === "lighter"))) return null;
     return composePlan(b.plan);
   }
   if (b.kind === "recap") {

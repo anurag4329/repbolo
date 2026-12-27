@@ -1,5 +1,7 @@
 "use client";
 
+import { ShareCard } from "@/components/Share";
+import { isBarbell, line } from "@/lib/coach";
 import { byDay, formatDay, formatSet, personalRecords, type Entry } from "@/lib/gym";
 import { clearDemo, hasDemo, loadDemo } from "@/lib/store";
 
@@ -93,6 +95,20 @@ export function Records({ entries }: { entries: Entry[] }) {
                     {formatDay(new Date(r.best.at).toLocaleDateString("en-CA"))}
                     {r.estimatedMaxKg != null ? ` · est. 1-rep max ${r.estimatedMaxKg} kg` : ""}
                   </p>
+                  <ShareCard
+                    label="Share card"
+                    className="mt-1 text-xs text-lime-400 underline underline-offset-4"
+                    data={{
+                      kind: "record",
+                      exercise: r.exercise,
+                      set: formatSet(r.best),
+                      weightKg: r.best.weightKg,
+                      maxKg: r.estimatedMaxKg,
+                      barbell: isBarbell(r.exercise),
+                      quote: line("record", r.exercise.length),
+                      day: formatDay(new Date(r.best.at).toLocaleDateString("en-CA")),
+                    }}
+                  />
                 </div>
                 <div className="flex shrink-0 flex-col items-end text-zinc-400">
                   <Sparkline values={r.sessions.map((s) => s.top)} />

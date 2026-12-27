@@ -1,6 +1,7 @@
 "use client";
 
-import type { Habit, Plan, PlateLoad, Recap, SessionStep } from "@/lib/coach";
+import { ShareCard } from "@/components/Share";
+import { line, type Habit, type Plan, type PlateLoad, type Recap, type SessionStep } from "@/lib/coach";
 
 const target = (weightKg: number | null, reps: number) => (weightKg == null ? `${reps} reps` : `${weightKg} kg × ${reps}`);
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
@@ -13,13 +14,13 @@ export function HabitCard({ habit, onGoal }: { habit: Habit; onGoal: (n: number)
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-xs font-semibold uppercase tracking-wide text-zinc-400">This week</p>
-          <p className="font-display text-2xl font-bold">
+          <p className="font-display whitespace-nowrap text-xl font-bold">
             <span className={met ? "text-lime-400" : ""}>{habit.thisWeek}</span>
             <span className="text-zinc-500"> of {habit.goal} sessions</span>
           </p>
         </div>
         <p
-          className={`rounded-full px-3 py-1 text-sm font-semibold ${
+          className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-sm font-semibold ${
             habit.weekStreak > 0 ? "bg-lime-400 text-zinc-950" : "bg-zinc-800 text-zinc-400"
           }`}
         >
@@ -94,8 +95,15 @@ export function PlanCard({
           const n = Math.min(done[i.exercise] ?? 0, i.sets);
           return (
             <li key={i.exercise} className="flex items-center justify-between gap-3">
-              <span className={n >= i.sets ? "text-zinc-500 line-through" : "text-zinc-100"}>{i.exercise}</span>
-              <span className="shrink-0 text-right text-zinc-400">
+              <span className="min-w-0">
+                <span className={n >= i.sets ? "text-zinc-500 line-through" : "text-zinc-100"}>{i.exercise}</span>
+                {i.note === "lighter" && (
+                  <span className="mt-0.5 block w-fit whitespace-nowrap rounded-full bg-amber-400/15 px-2 py-0.5 text-xs text-amber-300" title="No progress for three sessions, so today is lighter on purpose">
+                    stalled · lighter today
+                  </span>
+                )}
+              </span>
+              <span className="shrink-0 whitespace-nowrap text-right text-zinc-400">
                 {i.sets} × {target(i.weightKg, i.reps)}
                 {n > 0 && <span className="ml-2 text-lime-400">{n}/{i.sets}</span>}
               </span>
@@ -156,6 +164,8 @@ export function SessionCard({
   exerciseNo,
   exerciseCount,
   restLeft,
+  handsFree,
+  onHandsFree,
   onSkipRest,
   onSkipExercise,
   onEnd,
@@ -166,6 +176,8 @@ export function SessionCard({
   exerciseNo: number;
   exerciseCount: number;
   restLeft: number;
+  handsFree: boolean;
+  onHandsFree: (on: boolean) => void;
   onSkipRest: () => void;
   onSkipExercise: () => void;
   onEnd: () => void;
@@ -202,8 +214,28 @@ export function SessionCard({
           </button>
         </div>
       ) : (
-        <p className="mt-3 text-sm text-zinc-300">Do the set, then tap the mic and say &ldquo;done&rdquo; or the reps you got.</p>
+        <p className="mt-3 text-sm text-zinc-300">
+          {handsFree ? "Do the set, then just say “done” or the reps you got." : "Do the set, then tap the mic and say “done” or the reps you got."}
+        </p>
       )}
+
+      <button
+        type="button"
+        role="switch"
+        aria-checked={handsFree}
+        onClick={() => onHandsFree(!handsFree)}
+        className="mt-3 flex w-full items-center justify-between gap-3 rounded-xl bg-zinc-900 px-3 py-2 text-left"
+      >
+        <span>
+          <span className="block text-sm font-semibold text-zinc-100">Hands-free</span>
+          <span className="block text-xs text-zinc-400">
+            {handsFree ? "The mic is open. Say “done” after each set; no tapping." : "Keep the mic open so you never touch the phone."}
+          </span>
+        </span>
+        <span className={`relative h-6 w-11 shrink-0 rounded-full transition ${handsFree ? "bg-lime-400" : "bg-zinc-700"}`} aria-hidden="true">
+          <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-zinc-950 transition-all ${handsFree ? "left-[22px]" : "left-0.5"}`} />
+        </span>
+      </button>
 
       <div className="mt-3 flex gap-4 text-xs text-zinc-500">
         <button type="button" onClick={onSkipExercise} className="underline underline-offset-4 hover:text-zinc-300">
@@ -248,7 +280,7 @@ function Barbell({ perSide }: { perSide: number[] }) {
   );
 }
 
-export function SummaryCard({ recap, onClose }: { recap: Recap; onClose: () => void }) {
+export function SummaryCard({ recap, day, onClose }: { recap: Recap; day: string; onClose: () => void }) {
   return (
     <section className="rounded-2xl border border-lime-400/40 bg-lime-400/5 p-4">
       <div className="flex items-start justify-between">
@@ -275,6 +307,19 @@ export function SummaryCard({ recap, onClose }: { recap: Recap; onClose: () => v
           New personal {recap.records.length === 1 ? "record" : "records"}: {recap.records.join(", ")}
         </p>
       )}
+      <ShareCard
+        label="Share this workout"
+        className="mt-3 w-full rounded-xl border border-lime-400/50 px-4 py-2.5 text-sm font-semibold text-lime-300 transition hover:bg-lime-400/10"
+        data={{
+          kind: "workout",
+          sets: recap.sets,
+          volumeKg: recap.volumeKg,
+          week: `${recap.weekCount}/${recap.goal}`,
+          records: recap.records,
+          quote: line(recap.weekCount >= recap.goal ? "goal" : "done", recap.sets),
+          day,
+        }}
+      />
     </section>
   );
 }

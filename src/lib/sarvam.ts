@@ -101,6 +101,7 @@ export function closeJson(raw: string): string {
 export async function chatJson<T>(
   messages: ChatMessage[],
   schema: { name: string; schema: Record<string, unknown> },
+  onModel?: (model: string) => void, // told which model's answer was used
 ): Promise<T> {
   const k = key();
   let lastRaw = "";
@@ -139,7 +140,9 @@ export async function chatJson<T>(
     const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
     lastRaw = (data.choices?.[0]?.message?.content ?? "").replace(/^```(?:json)?\s*|\s*```$/g, "").trim();
     try {
-      return JSON.parse(lastRaw) as T;
+      const parsed = JSON.parse(lastRaw) as T;
+      onModel?.(models[attempt]);
+      return parsed;
     } catch {
       // Most failures are a reply that simply stops early; closing it is enough.
       try {
@@ -237,21 +240,30 @@ export async function translate(text: string, targetLanguageCode: string): Promi
 const ttsCache = new Map<string, string>();
 
 /** English line in, the lifter's language out, as text and speech. Speech failure is not fatal. */
-export async function sayIn(english: string, languageCode: string): Promise<{ text: string; audio: string | null; audioError?: string }> {
+export async function sayIn(
+  english: string,
+  languageCode: string,
+): Promise<{ text: string; audio: string | null; audioError?: string; steps: { product: string; model: string; ms: number }[] }> {
   let text = english;
+  const steps: { product: string; model: string; ms: number }[] = [];
   if (languageCode !== "en-IN") {
+    const t0 = Date.now();
     try {
       text = await translate(english, languageCode);
+      steps.push({ product: "Mayura", model: TRANSLATE_MODEL, ms: Date.now() - t0 });
     } catch (e) {
       console.error("[sarvam] translate", e instanceof Error ? e.message : e);
     }
   }
+  const t1 = Date.now();
   try {
-    return { text, audio: await speak(text, languageCode, process.env.SARVAM_TTS_SPEAKER || undefined) };
+    const audio = await speak(text, languageCode, process.env.SARVAM_TTS_SPEAKER || undefined);
+    steps.push({ product: "Bulbul", model: TTS_MODEL, ms: Date.now() - t1 });
+    return { text, audio, steps };
   } catch (e) {
     const audioError = e instanceof Error ? e.message : "speech failed";
     console.error("[sarvam] tts", audioError);
-    return { text, audio: null, audioError };
+    return { text, audio: null, audioError, steps };
   }
 }
 

@@ -10,13 +10,16 @@ export type Entry = {
 
 export type TurnResult = {
   transcript: string;
-  intent: "log" | "question" | "plan" | "undo" | "swap" | "feel" | "plates" | "other";
+  intent: "log" | "question" | "plan" | "undo" | "swap" | "feel" | "plates" | "trim" | "max" | "other";
   entries: { exercise: string; weightKg: number | null; reps: number | null; sets: number }[];
   coachText: string;
+  trimmed?: { title: string; starter: boolean; items: { exercise: string; sets: number; reps: number; weightKg: number | null; note?: "lighter" }[] }; // "I only have 30 minutes"
   restSeconds: number;
   nextReps?: number; // in a guided session: adjusted target for the next set
   swap?: { from: string; to: { exercise: string; sets: number; reps: number; weightKg: number | null } }; // "the bench is taken"
   adjust?: { exercise: string; weightKg: number | null; reps: number }; // "that was easy" / "too heavy"
+  pair?: { exercise: string; last: { weightKg: number | null; reps: number | null }; next: { weightKg: number | null; reps: number } }; // free logging: the set just done and the one to do
+  steps?: { product: string; model: string; ms: number }[]; // which Sarvam models handled this turn, and how long each took
   stop?: boolean; // the lifter reported pain or dizziness: no rest countdown, no next target
   audio: string | null; // base64 MP3
   audioError?: string;
@@ -135,9 +138,9 @@ export function beats(a: { weightKg: number | null; reps: number | null }, b: { 
   return (a.reps ?? 0) > (b.reps ?? 0);
 }
 
-/** Epley estimate of a one-rep max, in kg. */
+/** Epley estimate of a one-rep max, in kg. Above 12 reps a set is too far from a single to say anything. */
 export function estimatedMax(weightKg: number | null, reps: number | null): number | null {
-  if (weightKg == null || reps == null || reps < 1) return null;
+  if (weightKg == null || reps == null || reps < 1 || reps > 12) return null;
   if (reps === 1) return weightKg;
   return Math.round(weightKg * (1 + reps / 30) * 2) / 2;
 }

@@ -1,11 +1,12 @@
 // The coach's rules, in plain code. The language model only turns speech into sets
 // and answers open questions; every number the coach says comes from here.
 
-import { beats, byDay, dayKey, type Entry } from "./gym";
+import { beats, byDay, dayKey, estimatedMax, type Entry } from "./gym";
 
 export type SetRef = { w: number | null; r: number | null };
 
-export type PlanItem = { exercise: string; sets: number; reps: number; weightKg: number | null };
+/** note "lighter": this lift has stalled, so today's target is deliberately below the lifter's best. */
+export type PlanItem = { exercise: string; sets: number; reps: number; weightKg: number | null; note?: "lighter" };
 export type Plan = { title: string; starter: boolean; items: PlanItem[] };
 
 export type SessionStep = {
@@ -27,7 +28,8 @@ export type CoachContext = {
   busy?: string[]; // exercises the lifter said are taken or unavailable today
 };
 
-export type Feel = "easy" | "hard";
+/** "tough": the set was finished but the last rep was a fight. Hold the weight; do not add, do not drop. */
+export type Feel = "easy" | "hard" | "tough";
 
 const HEAVY = new Set(
   ["Squat", "Front Squat", "Deadlift", "Romanian Deadlift", "Bench Press", "Incline Bench Press", "Overhead Press", "Leg Press", "Hip Thrust", "Barbell Row"].map(
@@ -83,6 +85,29 @@ const load = (exercise: string, w: number | null) => (w != null && PER_HAND.has(
 // Plain seconds survive translation; "two and a half minutes" came back wrong in Hindi.
 const restWords = (s: number) => `${s} seconds`;
 
+// ---- The coach has a name and a way of talking ----
+
+// "Josh" is also the Hindi word for fire in the belly. One short line at the moments that
+// matter, never on every set. Literal wording only: idioms do not survive translation.
+export const COACH_NAME = "Josh";
+
+const LINES = {
+  record: ["Nobody can take that one from you.", "Remember this day.", "This is what the hard days were for."],
+  beat: ["You are stronger than last time.", "That is progress you can count."],
+  hit: ["Target hit.", "Clean set.", "Good work.", "Exactly as planned."],
+  short: ["No shame in that. A hard set still counts.", "That is fine. Showing up is the hard part."],
+  lastSet: ["This is the last set. Do your best on this one.", "This is the last set. Finish strong."],
+  back: ["Good to see you back.", "You came back. That is what matters."],
+  goal: ["You kept your word this week.", "That is how strength is built, one week at a time."],
+  done: ["Go and eat well. You earned it.", "Rest well tonight."],
+} as const;
+
+/** The same moment gets a different line as the workout goes on, without being random. */
+export function line(moment: keyof typeof LINES, seed: number): string {
+  const pool = LINES[moment];
+  return pool[Math.abs(Math.trunc(seed)) % pool.length];
+}
+
 export type LoggedSet = { exercise: string; weightKg: number | null; reps: number | null; sets: number };
 
 export type Adjust = { exercise: string; weightKg: number | null; reps: number };
@@ -91,7 +116,7 @@ export function composeLogReply(
   logged: LoggedSet[],
   ctx: CoachContext,
   feel?: Feel,
-): { text: string; restSeconds: number; nextReps?: number; isRecord: boolean; adjust?: Adjust } {
+): { text: string; restSeconds: number; nextReps?: number; isRecord: boolean; adjust?: Adjust; next?: { weightKg: number | null; reps: number } } {
   const e = logged[logged.length - 1];
   const done: SetRef = { w: e.weightKg, r: e.reps };
   const count = logged.reduce((n, l) => n + l.sets, 0);
@@ -106,7 +131,8 @@ export function composeLogReply(
     e.weightKg != null &&
     beats({ weightKg: done.w, reps: done.r }, { weightKg: record.w, reps: record.r }) &&
     earlierToday.every((t) => beats({ weightKg: done.w, reps: done.r }, { weightKg: t.w, reps: t.r }));
-  if (isRecord) parts.push(`New personal record on ${e.exercise}!`);
+  const seed = ctx.today.length;
+  if (isRecord) parts.push(`New personal record on ${e.exercise}! ${line("record", seed)}`);
 
   const what = e.reps == null ? kilos(e.weightKg) : `${kilos(e.weightKg)} for ${e.reps} reps`;
   parts.push(count > 1 && logged.length === 1 ? `Logged ${count} sets of ${e.exercise}, ${what}.` : `Logged ${e.exercise}, ${what}.`);
@@ -114,7 +140,8 @@ export function composeLogReply(
   const step = ctx.session;
   if (step) {
     const got = e.reps ?? step.reps;
-    if (got >= step.reps) parts.push("Target hit.");
+    if (got >= step.reps) parts.push(line("hit", seed));
+    else if (got <= step.reps - 2) parts.push(line("short", seed));
     let nextReps: number | undefined;
     if (!step.next) {
       parts.push("That was the last set.");
@@ -144,7 +171,7 @@ export function composeLogReply(
     const lastBest = last ? bestOf(last.sets) : null;
     if (lastBest) {
       if (beats({ weightKg: done.w, reps: done.r }, { weightKg: lastBest.w, reps: lastBest.r })) {
-        parts.push(`That beats last session's ${kilos(lastBest.w)} for ${lastBest.r ?? 0}.`);
+        parts.push(`That beats last session's ${kilos(lastBest.w)} for ${lastBest.r ?? 0}. ${line("beat", seed)}`);
       } else if (done.w === lastBest.w && done.r === lastBest.r) {
         parts.push("Same as your best last session.");
       }
@@ -155,33 +182,49 @@ export function composeLogReply(
     const [lo, hi] = repRange(e.exercise);
     const t = feelTarget(e.exercise, e.weightKg, Math.min(Math.max(e.reps, lo), hi), feel);
     parts.push(composeFeel(feel, e.exercise, t));
-    return { text: parts.join(" "), restSeconds: rest, isRecord };
+    return { text: parts.join(" "), restSeconds: rest, isRecord, next: t };
   }
 
+  let next: { weightKg: number | null; reps: number } | undefined;
   if (e.reps != null) {
     const [lo, hi] = repRange(e.exercise);
-    if (e.weightKg == null) parts.push("Next set, try for one more rep.");
-    else if (e.reps >= hi) parts.push(`You are ready for more. Next set, go up to ${e.weightKg + weightStep(e.exercise)} kilos and aim for ${lo}.`);
-    else if (e.reps >= lo) parts.push("Next set, match it or get one more rep.");
-    else parts.push("That is heavy for today. Stay at this weight next set.");
+    if (e.weightKg == null) {
+      parts.push("Next set, try for one more rep.");
+      next = { weightKg: null, reps: e.reps + 1 };
+    } else if (e.reps >= hi) {
+      parts.push(`You can lift more than this. Next set, go up to ${e.weightKg + weightStep(e.exercise)} kilos and aim for ${lo}.`);
+      next = { weightKg: e.weightKg + weightStep(e.exercise), reps: lo };
+    } else if (e.reps >= lo) {
+      parts.push("Next set, match it or get one more rep.");
+      next = { weightKg: e.weightKg, reps: e.reps + 1 };
+    } else {
+      parts.push("That is heavy for today. Stay at this weight next set.");
+      next = { weightKg: e.weightKg, reps: e.reps };
+    }
   }
-  return { text: parts.join(" "), restSeconds: rest, isRecord };
+  return { text: parts.join(" "), restSeconds: rest, isRecord, next };
 }
 
 export function composePlan(plan: Plan): string {
   if (!plan.items.length) return "There is no plan yet. Tell me a set and I will build one from what you do.";
   const lines = plan.items.map((i) => `${i.exercise}, ${i.sets} sets of ${i.reps}${i.weightKg == null ? "" : ` at ${i.weightKg} kilos`}`);
   const intro = plan.starter ? "Here is a simple first workout. Start light." : `Today is ${plan.title}.`;
-  return `${intro} ${lines.join(". ")}.`;
+  const stalled = plan.items.filter((i) => i.note === "lighter").map((i) => i.exercise);
+  const why = stalled.length ? ` ${stalled.join(" and ")} has not moved for three sessions, so it is lighter today. Next time, go for a new best.` : "";
+  return `${intro} ${lines.join(". ")}.${why}`;
 }
 
-export function composeAnnounce(step: Omit<SessionStep, "next">, first: boolean): string {
+/** awayDays: days since the last workout, sent with the first set so the coach can welcome a lifter back. */
+export function composeAnnounce(step: Omit<SessionStep, "next">, first: boolean, awayDays = 0): string {
   const target = `${load(step.exercise, step.weightKg)}, aim for ${step.reps} reps`;
-  const head = first ? `Let's start. ${step.exercise}.` : `${step.exercise}.`;
+  const seed = step.setNo + step.totalSets + step.reps;
+  const hello = awayDays >= 4 ? `${COACH_NAME} here. ${line("back", awayDays)} It has been ${awayDays} days, so today we just get it done.` : `${COACH_NAME} here. Let's start.`;
+  const head = first ? `${hello} ${step.exercise}.` : `${step.exercise}.`;
+  const push = !first && step.totalSets > 1 && step.setNo === step.totalSets ? ` ${line("lastSet", seed)}` : "";
   // On the first set of a barbell lift, say what to put on the bar.
   const p = step.setNo === 1 ? platesFor(step.exercise, step.weightKg) : null;
   const bar = p && p.perSide.length && p.exact ? ` Each side of the bar: ${plateWords(p.perSide)}.` : "";
-  return `${head} Set ${step.setNo} of ${step.totalSets}. ${target}.${bar} Tap and tell me when you are done.`;
+  return `${head} Set ${step.setNo} of ${step.totalSets}. ${target}.${bar}${push} Tell me when you are done.`;
 }
 
 // "Rest is over" was translated as "the remainder is finished" in Tamil, so say "break".
@@ -190,11 +233,11 @@ export const GO_TEXT = "Your break is over. Start your next set now.";
 export type Recap = { sets: number; volumeKg: number; records: string[]; weekCount: number; goal: number };
 
 export function composeRecap(r: Recap): string {
-  const parts = [`Workout done. ${r.sets} sets${r.volumeKg > 0 ? ` and ${r.volumeKg} kilos lifted in total` : ""}.`];
+  const parts = [`Workout done. ${r.sets} ${r.sets === 1 ? "set" : "sets"}${r.volumeKg > 0 ? ` and ${r.volumeKg} kilos lifted in total` : ""}.`];
   if (r.records.length === 1) parts.push(`You set a new personal record on ${r.records[0]}.`);
   else if (r.records.length > 1) parts.push(`You set ${r.records.length} new personal records.`);
-  if (r.weekCount >= r.goal) parts.push(`That is ${r.weekCount} sessions this week. Goal reached.`);
-  else parts.push(`That is ${r.weekCount} of ${r.goal} sessions this week.`);
+  if (r.weekCount >= r.goal) parts.push(`That is ${r.weekCount} sessions this week. Goal reached. ${line("goal", r.sets)}`);
+  else parts.push(`That is ${r.weekCount} of ${r.goal} sessions this week. ${line("done", r.sets)}`);
   return parts.join(" ");
 }
 
@@ -203,6 +246,7 @@ export function composeRecap(r: Recap): string {
 const roundTo = (x: number, step: number) => Math.round(x / step) * step;
 
 export function feelTarget(exercise: string, weightKg: number | null, reps: number, feel: Feel): { weightKg: number | null; reps: number } {
+  if (feel === "tough") return { weightKg, reps };
   if (weightKg == null) return { weightKg: null, reps: feel === "easy" ? reps + 2 : Math.max(reps - 2, 1) };
   const step = weightStep(exercise);
   if (feel === "easy") return { weightKg: weightKg + step, reps };
@@ -212,10 +256,42 @@ export function feelTarget(exercise: string, weightKg: number | null, reps: numb
 }
 
 export function composeFeel(feel: Feel, exercise: string, t: { weightKg: number | null; reps: number }): string {
+  if (feel === "tough") {
+    return t.weightKg == null
+      ? `Good fight. Do not add reps yet. Aim for ${t.reps} again on the next set and keep every rep clean.`
+      : `Good fight. Do not add weight yet. Stay at ${load(exercise, t.weightKg)} for the next set, aim for ${t.reps} reps, and keep every rep clean.`;
+  }
   if (t.weightKg == null) return `${feel === "easy" ? "Good." : "Okay."} Aim for ${t.reps} reps on the next set.`;
   return feel === "easy"
     ? `Good. Go up to ${load(exercise, t.weightKg)} for the next set and aim for ${t.reps} reps.`
     : `Okay. Drop to ${load(exercise, t.weightKg)} for the next set and aim for ${t.reps} reps. Clean reps matter more than the weight.`;
+}
+
+// ---- "What is my max?": one-rep max, estimated from sets already logged ----
+
+export type MaxEstimate = { exercise: string; maxKg: number; fromKg: number; fromReps: number };
+
+/** Best Epley estimate across today, the last session and the record. Sets above 12 reps are too far from a single to trust. */
+export function maxFor(exercise: string, ctx: CoachContext): MaxEstimate | null {
+  const k = exercise.toLowerCase();
+  const sets: SetRef[] = [...ctx.today.filter((t) => t.ex.toLowerCase() === k).map((t) => ({ w: t.w, r: t.r })), ...(find(ctx.last, exercise)?.sets ?? [])];
+  const record = find(ctx.records, exercise);
+  if (record) sets.push(record);
+  let top: MaxEstimate | null = null;
+  for (const s of sets) {
+    if (s.w == null || s.r == null || s.r > 12) continue;
+    const m = estimatedMax(s.w, s.r);
+    if (m != null && (!top || m > top.maxKg)) top = { exercise, maxKg: m, fromKg: s.w, fromReps: s.r };
+  }
+  return top;
+}
+
+export function composeMax(exercise: string | null, ctx: CoachContext): string {
+  if (!exercise) return "Tell me which lift. For example, ask: what is my bench press max?";
+  const m = maxFor(exercise, ctx);
+  if (!m) return `I need a set of ${exercise} with a weight, 12 reps or fewer, before I can estimate your max. Log one and ask me again.`;
+  if (m.fromReps === 1) return `Your best single on ${exercise} is ${m.fromKg} kilos. That is your one-rep max so far.`;
+  return `Your estimated one-rep max on ${exercise} is about ${m.maxKg} kilos. I worked that out from your set of ${m.fromKg} kilos for ${m.fromReps} reps. It is an estimate, so never try it without someone spotting you.`;
 }
 
 // ---- Plate loading: what to put on each side of a 20 kilo bar ----
@@ -355,12 +431,75 @@ export function buildPlan(entries: Entry[], today: string): Plan {
   }
   const due = [...seen.values()].at(-1)!;
 
-  const items = due.exercises.map(([exercise, sets]) => {
+  const items = due.exercises.map(([exercise, sets]): PlanItem => {
     const best = bestOf(sets.map((s) => ({ w: s.weightKg, r: s.reps })))!;
+    const count = Math.min(Math.max(sets.length, 2), 5);
+    if (best.w != null && best.r != null && stalled(exercise, sessions)) {
+      // Stuck on the same best for three sessions: back off about a tenth, then build again.
+      const [lo, hi] = repRange(exercise);
+      const lighter = Math.max(Math.floor((best.w * 0.9) / 2.5) * 2.5, 2.5);
+      return { exercise, sets: count, reps: Math.min(Math.max(best.r, lo), hi), weightKg: lighter, note: "lighter" };
+    }
     const target = nextTarget(exercise, best);
-    return { exercise, sets: Math.min(Math.max(sets.length, 2), 5), reps: target.r, weightKg: target.w };
+    return { exercise, sets: count, reps: target.r, weightKg: target.w };
   });
   return { title: `${due.exercises[0][0]} day`, starter: false, items };
+}
+
+/** True when the best set of this lift was the same in the last two sessions and no better than the one before. */
+export function stalled(exercise: string, sessions: ReturnType<typeof byDay>): boolean {
+  const k = exercise.toLowerCase();
+  const bests: SetRef[] = [];
+  for (const s of sessions) {
+    const found = s.exercises.find(([name]) => name.toLowerCase() === k);
+    if (!found) continue;
+    bests.push(bestOf(found[1].map((e) => ({ w: e.weightKg, r: e.reps })))!);
+    if (bests.length === 3) break;
+  }
+  if (bests.length < 3) return false;
+  const better = (a: SetRef, b: SetRef) => beats({ weightKg: a.w, reps: a.r }, { weightKg: b.w, reps: b.r });
+  const [newest, middle, oldest] = bests;
+  return !better(newest, middle) && !better(middle, newest) && !better(middle, oldest);
+}
+
+// ---- "I only have 30 minutes": keep the lifts that matter most ----
+
+const itemSeconds = (i: PlanItem, sets = i.sets) => sets * (40 + restFor(i.exercise, i.weightKg));
+
+export function planMinutes(plan: Plan): number {
+  return Math.round(plan.items.reduce((sum, i) => sum + itemSeconds(i), 0) / 60);
+}
+
+/** Fit the plan into the time available: big compound lifts first, then the rest, with fewer sets before dropping a lift. */
+export function trimPlan(plan: Plan, minutes: number, done: Record<string, number> = {}): { plan: Plan; dropped: string[]; minutes: number } {
+  const budget = minutes * 60;
+  const left = plan.items.map((i) => ({ ...i, sets: Math.max(i.sets - (done[i.exercise.toLowerCase()] ?? 0), 0) })).filter((i) => i.sets > 0);
+  const order = [...left.filter((i) => HEAVY.has(i.exercise.toLowerCase())), ...left.filter((i) => !HEAVY.has(i.exercise.toLowerCase()))];
+  const kept = new Map<string, number>();
+  let used = 0;
+  for (const i of order) {
+    const sets = [i.sets, 2].find((n) => n <= i.sets && used + itemSeconds(i, n) <= budget);
+    if (!sets) continue;
+    kept.set(i.exercise, sets);
+    used += itemSeconds(i, sets);
+  }
+  // Never hand back an empty workout: one short lift beats none.
+  if (!kept.size && order.length) {
+    kept.set(order[0].exercise, Math.min(order[0].sets, 2));
+    used = itemSeconds(order[0], Math.min(order[0].sets, 2));
+  }
+  const items = left.filter((i) => kept.has(i.exercise)).map((i) => ({ ...i, sets: kept.get(i.exercise)! }));
+  return { plan: { ...plan, items }, dropped: left.filter((i) => !kept.has(i.exercise)).map((i) => i.exercise), minutes: Math.round(used / 60) };
+}
+
+export function composeTrim(minutes: number, result: ReturnType<typeof trimPlan>, before: Plan): string {
+  const { plan, dropped } = result;
+  if (!plan.items.length) return "There is nothing left in today's plan to shorten.";
+  const cut = plan.items.filter((i) => (before.items.find((b) => b.exercise === i.exercise)?.sets ?? i.sets) > i.sets);
+  if (!dropped.length && !cut.length) return `Your plan already fits in ${minutes} minutes. It takes about ${result.minutes}.`;
+  const lines = plan.items.map((i) => `${i.exercise}, ${i.sets} ${i.sets === 1 ? "set" : "sets"}`);
+  const left = dropped.length ? ` I left out ${dropped.join(" and ")}.` : "";
+  return `Okay, ${minutes} minutes. Do this: ${lines.join(". ")}.${left} That takes about ${result.minutes} minutes.`;
 }
 
 // ---- The habit: sessions per week against a goal ----

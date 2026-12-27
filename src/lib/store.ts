@@ -85,7 +85,8 @@ export function loadDemo() {
           id: `${DEMO_PREFIX}${session}-${i}-${set}`,
           at: base + (i * 3 + set) * 180_000,
           exercise,
-          weightKg: weight + week * step,
+          // Overhead Press is stuck on purpose, so the sample shows what a stalled lift looks like.
+          weightKg: exercise === "Overhead Press" ? weight : weight + week * step,
           reps: Math.max(reps - set, 3),
         });
       }

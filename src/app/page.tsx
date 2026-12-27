@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PitchMore, PitchTop } from "@/components/Pitch";
 import { History, Records } from "@/components/Progress";
+import { ShareCard } from "@/components/Share";
 import { HabitCard, PlanCard, SessionCard, SummaryCard } from "@/components/Train";
-import { buildPlan, habit, isBarbell, platesFor, type Plan, type PlanItem, type Recap, type SessionStep } from "@/lib/coach";
-import { LANGUAGES, beats, buildContext, dayKey, formatSet, type Entry, type TurnResult } from "@/lib/gym";
+import { COACH_NAME, buildPlan, habit, isBarbell, line, platesFor, type Plan, type PlanItem, type Recap, type SessionStep } from "@/lib/coach";
+import { LANGUAGES, beats, buildContext, dayKey, estimatedMax, formatDay, formatSet, type Entry, type TurnResult } from "@/lib/gym";
 import { shrinkPhoto } from "@/lib/image";
 import { addEntries, currentEntries, loadDemo, removeEntry, setChartPlan, setGoal, useChartPlan, useEntries, useGoal, useToday } from "@/lib/store";
 import { useRecorder } from "@/lib/useRecorder";
@@ -24,7 +25,7 @@ type Session = {
 };
 
 type SayBody =
-  | { kind: "announce"; step: Omit<SessionStep, "next">; first?: boolean }
+  | { kind: "announce"; step: Omit<SessionStep, "next">; first?: boolean; awayDays?: number }
   | { kind: "go" }
   | { kind: "plan"; plan: { title: string; starter: boolean; items: PlanItem[] } }
   | { kind: "recap"; recap: Recap };
@@ -54,12 +55,15 @@ export default function Home() {
   const [lang, setLang] = useState<string>("hi-IN");
   const [busy, setBusy] = useState(false);
   const [typed, setTyped] = useState("");
-  const [last, setLast] = useState<{ transcript?: string; coachText: string; canReplay: boolean } | null>(null);
+  const [last, setLast] = useState<{ transcript?: string; coachText: string; canReplay: boolean; pair?: TurnResult["pair"]; steps?: TurnResult["steps"] } | null>(null);
+  // While a turn is in flight: which Sarvam step it has most likely reached (paced by a timer, not reported by the server).
+  const [stages, setStages] = useState<string[]>([]);
+  const [stage, setStage] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [restEndsAt, setRestEndsAt] = useState<number | null>(null);
   const [now, setNow] = useState(0);
   const [tab, setTab] = useState<Tab>("today");
-  const [newRecords, setNewRecords] = useState<string[]>([]);
+  const [newRecords, setNewRecords] = useState<{ exercise: string; weightKg: number | null; reps: number | null }[]>([]);
   const [session, setSession] = useState<Session | null>(null);
   const [summary, setSummary] = useState<Recap | null>(null);
   const [reading, setReading] = useState(false);
@@ -67,6 +71,11 @@ export default function Home() {
   // Changes the lifter asked for by voice today: swapped exercises and what they said is taken.
   const [edited, setEdited] = useState<{ base: string; plan: Plan } | null>(null);
   const [busyGear, setBusyGear] = useState<string[]>([]);
+  // Hands-free: the mic opens by itself after the coach speaks, for the length of a guided session.
+  const [handsFree, setHandsFree] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const [moreHints, setMoreHints] = useState(false);
+  const misses = useRef(0); // hands-free turns in a row that were only noise
 
   const player = useRef<HTMLAudioElement | null>(null);
   const goTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -119,7 +128,7 @@ export default function Home() {
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error ?? "Something went wrong.");
-        setLast({ coachText: data.text, canReplay: !!data.audio });
+        setLast({ coachText: data.text, canReplay: !!data.audio, steps: data.steps });
         setNewRecords([]);
         play(data.audio);
       } catch (e) {
@@ -160,7 +169,11 @@ export default function Home() {
     setSession(s);
     setTab("today");
     const step = currentStep(s);
-    void say({ kind: "announce", step, first: true });
+    // Days since the last workout, so the coach can welcome a lifter back after a gap.
+    const lastAt = Math.max(0, ...entries.filter((e) => dayKey(e.at) !== today).map((e) => e.at));
+    const awayDays = lastAt ? Math.floor((Date.now() - lastAt) / 86_400_000) : 0;
+    void say({ kind: "announce", step, first: true, awayDays });
+    document.getElementById("coach")?.scrollTo({ top: 0 });
     document.getElementById("coach")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
@@ -182,18 +195,41 @@ export default function Home() {
     void say({ kind: "announce", step });
   }
 
-  async function send(body: FormData) {
+  /** quiet: the turn came from the open hands-free mic, so noise must not make the coach talk. */
+  async function send(body: FormData, quiet = false) {
     const s = session;
     setBusy(true);
-    setError(null);
+    const list = [...(body.has("audio") ? ["Saaras · hearing you"] : []), "Sarvam 105B + Prism · understanding", ...(lang === "en-IN" ? [] : ["Mayura · into your language"]), "Bulbul · speaking"];
+    setStages(list);
+    setStage(0);
+    const pace = setInterval(() => setStage((n) => Math.min(n + 1, list.length - 1)), 900);
+    if (!quiet) setError(null);
     body.append("lang", lang);
+    if (quiet) body.append("quiet", "1");
     body.append("context", JSON.stringify({ ...buildContext(currentEntries()), plan: plan ?? undefined, session: s ? stepOf(s) : undefined, busy: busyGear }));
     try {
       const res = await fetch("/api/turn", { method: "POST", body });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Something went wrong.");
       const turn = data as TurnResult;
-      setLast({ transcript: turn.transcript, coachText: turn.coachText, canReplay: !!turn.audio });
+      // On a wide screen the app scrolls inside its own frame; bring the reply back into view.
+      if (!(quiet && !turn.coachText)) {
+        const frame = document.getElementById("coach");
+        frame?.scrollTo({ top: 0, behavior: "smooth" });
+        // On a phone, typing scrolls the page down to the text box; come back up to the reply.
+        if (frame && frame.getBoundingClientRect().top < -8) frame.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+      if (quiet && !turn.coachText) {
+        // Background noise or someone else's conversation: say nothing and keep listening.
+        if (++misses.current >= 4) {
+          setHandsFree(false);
+          setError("Hands-free is paused because I kept hearing background noise. Tap the mic to talk.");
+        }
+        return;
+      }
+      misses.current = 0;
+      setError(null);
+      setLast({ transcript: turn.transcript, coachText: turn.coachText, canReplay: !!turn.audio, pair: turn.pair, steps: turn.steps });
 
       // A set that beats everything logged before for that exercise is a personal record.
       const before = currentEntries();
@@ -201,7 +237,7 @@ export default function Home() {
         const prior = before.filter((p) => p.exercise === e.exercise);
         return prior.length > 0 && prior.every((p) => beats(e, p));
       });
-      setNewRecords(records.map((e) => `${e.exercise} ${formatSet(e)}`));
+      setNewRecords(records.map((e) => ({ exercise: e.exercise, weightKg: e.weightKg, reps: e.reps })));
 
       if (turn.intent === "undo") {
         const todays = before.filter((e) => dayKey(e.at) === dayKey(Date.now()));
@@ -231,6 +267,22 @@ export default function Home() {
             ...running,
             items: running.items.map((i) => (same(i.exercise, sw.from) ? { ...sw.to, sets: i.sets } : i)),
             reps: current ? sw.to.reps : running.reps,
+          };
+          setSession(running);
+        }
+        setTab("today");
+      }
+      // "I only have 30 minutes": the shortened plan replaces what is left of today.
+      if (turn.trimmed) {
+        const short = turn.trimmed;
+        setEdited({ base: baseKey, plan: short });
+        if (running) {
+          const here = running.items[running.idx];
+          const now = short.items.find((i) => i.exercise === here.exercise);
+          const later = short.items.filter((i) => !running!.items.slice(0, running!.idx + 1).some((d) => d.exercise === i.exercise));
+          running = {
+            ...running,
+            items: [...running.items.slice(0, running.idx), now ? { ...here, sets: Math.max(running.setNo - 1 + now.sets, running.setNo) } : { ...here, sets: running.setNo }, ...later],
           };
           setSession(running);
         }
@@ -274,8 +326,13 @@ export default function Home() {
       }
       play(turn.audio);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong.");
+      if (!quiet) setError(e instanceof Error ? e.message : "Something went wrong.");
+      else if (++misses.current >= 4) {
+        setHandsFree(false);
+        setError("Hands-free is paused. Tap the mic to talk.");
+      }
     } finally {
+      clearInterval(pace);
       setBusy(false);
     }
   }
@@ -285,13 +342,46 @@ export default function Home() {
     sendRef.current = send;
   });
   const recorder = useRecorder(
-    (blob) => {
+    (blob, fromHandsFree) => {
       const body = new FormData();
       body.append("audio", blob);
-      void sendRef.current(body);
+      void sendRef.current(body, fromHandsFree);
     },
     (message) => setError(message),
+    () => setHandsFree(false),
   );
+
+  // Hands-free keeps the mic waiting whenever the coach is not talking or thinking.
+  const { state: micState, listen, cancel, release } = recorder;
+  const wantListen = handsFree && !!session && !busy && !speaking;
+  useEffect(() => {
+    if (wantListen) {
+      if (micState === "idle") void listen();
+    } else if (micState === "waiting") cancel();
+  }, [wantListen, micState, listen, cancel]);
+  const micHeld = handsFree && !!session;
+  useEffect(() => {
+    if (!micHeld) {
+      release();
+      return;
+    }
+    misses.current = 0;
+    // Keep the screen on: a locked phone stops listening.
+    let lock: { release: () => Promise<void> } | null = null;
+    let gone = false;
+    const wakeLock = (navigator as Navigator & { wakeLock?: { request: (type: "screen") => Promise<{ release: () => Promise<void> }> } }).wakeLock;
+    wakeLock
+      ?.request("screen")
+      .then((l) => {
+        if (gone) void l.release();
+        else lock = l;
+      })
+      .catch(() => {});
+    return () => {
+      gone = true;
+      void lock?.release();
+    };
+  }, [micHeld, release]);
 
   function submitTyped(ev: React.FormEvent) {
     ev.preventDefault();
@@ -331,12 +421,17 @@ export default function Home() {
   function showSample() {
     loadDemo();
     setTab("records");
+    document.getElementById("coach")?.scrollTo({ top: 0 });
     document.getElementById("coach")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
   const micLabel = recorder.recording
     ? "Listening… I stop when you do"
-    : busy
+    : handsFree && session && speaking
+      ? "Coach is speaking…"
+    : recorder.waiting
+      ? "Hands-free: just say “done” when you finish"
+      : busy
       ? "Thinking…"
       : session
         ? "Tap and say “done”, or the reps you got"
@@ -344,33 +439,33 @@ export default function Home() {
   const sessionStep = session ? stepOf(session) : null;
   // Things worth saying right now. Tapping one sends it, so the app can be tried without a microphone.
   const hints = sessionStep
-    ? ["done", "easy tha", "bahut bhaari tha", `${sessionStep.exercise} khaali nahi hai`, ...(isBarbell(sessionStep.exercise) ? ["kaunsi plates lagaun?"] : [])]
-    : ["bench press 60 kilo 8 reps", "aaj kya karna hai?", "100 kilo ke liye kaunsi plates?", ...(todayGroups.length ? ["easy tha", "delete the last set"] : [])];
+    ? ["done", "easy tha", "last rep mushkil tha", "bahut bhaari tha", `${sessionStep.exercise} khaali nahi hai`, ...(isBarbell(sessionStep.exercise) ? ["kaunsi plates lagaun?"] : [])]
+    : ["bench press 60 kilo 8 reps", "aaj kya karna hai?", "sirf 30 minute hain", "mera bench max kitna hai?", "100 kilo ke liye kaunsi plates?", ...(todayGroups.length ? ["last rep mushkil tha", "easy tha", "delete the last set"] : [])];
 
   return (
-    <div className="mx-auto grid w-full max-w-6xl flex-1 gap-10 px-5 py-8 lg:grid-cols-[minmax(0,1fr)_420px] lg:gap-x-16 lg:gap-y-10 lg:py-14">
+    <div className="mx-auto grid w-full max-w-6xl flex-1 gap-10 px-5 py-8 lg:grid-cols-[minmax(0,1fr)_460px] lg:gap-x-12 lg:gap-y-10 lg:py-14">
       <div className="order-1 lg:col-start-1 lg:row-start-1">
-        <PitchTop onSample={showSample} />
+        <PitchTop onSample={showSample} onStart={startSession} />
       </div>
       <div className="order-3 lg:col-start-1 lg:row-start-2">
         <PitchMore />
       </div>
       <main
         id="coach"
-        className="order-2 mx-auto flex w-full max-w-md scroll-mt-4 flex-col gap-5 lg:sticky lg:top-8 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:max-h-[calc(100vh-4rem)] lg:self-start lg:overflow-y-auto lg:rounded-[2.25rem] lg:border lg:border-zinc-800 lg:bg-zinc-950 lg:p-6 lg:shadow-[0_0_80px_-20px_rgba(163,230,53,0.25)]"
+        className="coach-frame order-2 mx-auto flex w-full max-w-md scroll-mt-4 flex-col gap-5 lg:sticky lg:max-w-none lg:top-8 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:max-h-[calc(100vh-4rem)] lg:self-start lg:overflow-y-auto lg:rounded-[2.25rem] lg:border lg:border-zinc-800 lg:bg-zinc-950 lg:p-5 lg:shadow-[0_0_80px_-20px_rgba(163,230,53,0.25)]"
       >
-        <header className="flex items-center justify-between">
+        <header className="flex items-center justify-between gap-3">
           <div>
             <p className="font-display text-2xl font-bold tracking-tight">
               Rep<span className="text-lime-400">Bolo</span>
             </p>
-            <p className="text-sm text-zinc-400">Say your set. Your coach does the rest.</p>
+            <p className="whitespace-nowrap text-xs text-zinc-400">Say it. Your coach does the rest.</p>
           </div>
           <select
             aria-label="Language"
             value={lang}
             onChange={(e) => setLang(e.target.value)}
-            className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-sm"
+            className="shrink-0 rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-sm"
           >
             {LANGUAGES.map((l) => (
               <option key={l.code} value={l.code}>
@@ -388,22 +483,88 @@ export default function Home() {
             exerciseNo={session.idx + 1}
             exerciseCount={session.items.length}
             restLeft={restLeft}
+            handsFree={handsFree}
+            onHandsFree={setHandsFree}
             onSkipRest={skipRest}
             onSkipExercise={skipExercise}
             onEnd={() => finishSession(session)}
           />
         )}
 
+        {last && (
+          <section className="rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
+            {last.transcript && (
+              <>
+                <p className="text-xs uppercase tracking-wide text-zinc-500">You said</p>
+                <p className="mb-3 text-sm text-zinc-300">{last.transcript}</p>
+              </>
+            )}
+            <p className="text-xs uppercase tracking-wide text-lime-400">Coach {COACH_NAME}</p>
+            <p className="text-lg leading-snug">{last.coachText}</p>
+            {newRecords.map((r) => (
+              <p key={r.exercise} className="mt-3 flex items-center justify-between gap-3 rounded-lg bg-lime-400 px-3 py-2 text-sm font-bold text-zinc-950">
+                <span>
+                  New personal record: {r.exercise} {formatSet(r)}
+                </span>
+                <ShareCard
+                  label="Share"
+                  className="shrink-0 rounded-md bg-zinc-950 px-2.5 py-1 text-xs font-semibold text-lime-300"
+                  data={{
+                    kind: "record",
+                    exercise: r.exercise,
+                    set: formatSet(r),
+                    weightKg: r.weightKg,
+                    maxKg: estimatedMax(r.weightKg, r.reps),
+                    barbell: isBarbell(r.exercise),
+                    quote: line("record", entries.length),
+                    day: today ? formatDay(today) : "",
+                  }}
+                />
+              </p>
+            ))}
+            {last.pair && !session && (
+              <dl className="mt-3 grid grid-cols-2 gap-2">
+                {[
+                  ["Last set", formatSet(last.pair.last)],
+                  ["Next set", formatSet(last.pair.next)],
+                ].map(([label, value], i) => (
+                  <div key={label} className={`rounded-xl px-3 py-2 ${i ? "border border-lime-400/40 bg-lime-400/10" : "bg-zinc-800/70"}`}>
+                    <dt className="text-[11px] uppercase tracking-wide text-zinc-400">
+                      {label} · {last.pair!.exercise}
+                    </dt>
+                    <dd className={`font-display text-xl font-bold ${i ? "text-lime-300" : "text-zinc-100"}`}>{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+            {last.steps && last.steps.length > 0 && (
+              <p className="mt-3 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-zinc-500">
+                <span>Sarvam, this turn:</span>
+                {last.steps.map((st) => (
+                  <span key={st.product} title={st.model} className="rounded-full border border-zinc-700 px-2 py-0.5 text-zinc-300">
+                    {st.product} <span className="text-zinc-500">{st.ms < 5 ? "cached" : st.ms < 1000 ? `${st.ms} ms` : `${(st.ms / 1000).toFixed(1)} s`}</span>
+                  </span>
+                ))}
+              </p>
+            )}
+            {last.canReplay && (
+              <button type="button" onClick={() => player.current?.play().catch(() => {})} className="mt-3 text-sm text-lime-400 underline underline-offset-4">
+                Hear it again
+              </button>
+            )}
+          </section>
+        )}
+
         <section className="flex flex-col items-center gap-3">
           <button
             type="button"
-            onClick={recorder.recording ? recorder.stop : recorder.start}
+            onClick={recorder.waiting ? () => setHandsFree(false) : recorder.recording ? recorder.stop : recorder.start}
             disabled={busy}
             aria-pressed={recorder.recording}
             aria-label={micLabel}
             className={`flex items-center justify-center rounded-full text-5xl font-black text-zinc-950 shadow-[0_0_60px_-10px_rgba(163,230,53,0.6)] transition active:scale-95 disabled:opacity-60 ${
-              session ? "h-28 w-28" : "h-36 w-36"
-            } ${recorder.recording ? "animate-pulse bg-red-500" : "bg-lime-400 hover:bg-lime-300"}`}
+              session || last ? "h-28 w-28" : "h-36 w-36"
+            } ${recorder.recording ? "animate-pulse bg-red-500" : recorder.waiting ? "animate-pulse bg-lime-400 ring-8 ring-lime-400/25" : "bg-lime-400 hover:bg-lime-300"}`}
           >
             {recorder.recording ? (
               <svg width="44" height="44" viewBox="0 0 24 24" aria-hidden="true">
@@ -421,9 +582,24 @@ export default function Home() {
           <p className="text-sm text-zinc-300" aria-live="polite">
             {micLabel}
           </p>
+          {busy && stages.length > 0 && (
+            <ol aria-label="What Sarvam is doing" className="flex flex-wrap items-center justify-center gap-1.5 text-[11px]">
+              {stages.map((label, i) => (
+                <li
+                  key={label}
+                  className={`rounded-full border px-2.5 py-1 transition ${
+                    i < stage ? "border-lime-400/40 text-lime-300/80" : i === stage ? "animate-pulse border-lime-400 bg-lime-400/15 text-lime-200" : "border-zinc-800 text-zinc-600"
+                  }`}
+                >
+                  {i < stage ? "✓ " : ""}
+                  {label}
+                </li>
+              ))}
+            </ol>
+          )}
           <div className="flex flex-wrap items-center justify-center gap-1.5">
             <span className="text-xs text-zinc-500">Say, or tap to try:</span>
-            {hints.map((h) => (
+            {(moreHints ? hints : hints.slice(0, 3)).map((h) => (
               <button
                 key={h}
                 type="button"
@@ -434,6 +610,11 @@ export default function Home() {
                 &ldquo;{h}&rdquo;
               </button>
             ))}
+            {hints.length > 3 && (
+              <button type="button" onClick={() => setMoreHints(!moreHints)} className="px-1 text-xs text-lime-400 underline underline-offset-4">
+                {moreHints ? "fewer" : `${hints.length - 3} more`}
+              </button>
+            )}
           </div>
         </section>
 
@@ -465,30 +646,7 @@ export default function Home() {
           </p>
         )}
 
-        {last && (
-          <section className="rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
-            {last.transcript && (
-              <>
-                <p className="text-xs uppercase tracking-wide text-zinc-500">You said</p>
-                <p className="mb-3 text-sm text-zinc-300">{last.transcript}</p>
-              </>
-            )}
-            <p className="text-xs uppercase tracking-wide text-lime-400">Coach</p>
-            <p className="text-lg leading-snug">{last.coachText}</p>
-            {newRecords.map((r) => (
-              <p key={r} className="mt-3 rounded-lg bg-lime-400 px-3 py-2 text-sm font-bold text-zinc-950">
-                New personal record: {r}
-              </p>
-            ))}
-            {last.canReplay && (
-              <button type="button" onClick={() => player.current?.play().catch(() => {})} className="mt-3 text-sm text-lime-400 underline underline-offset-4">
-                Hear it again
-              </button>
-            )}
-          </section>
-        )}
-
-        {summary && !session && <SummaryCard recap={summary} onClose={() => setSummary(null)} />}
+        {summary && !session && <SummaryCard recap={summary} day={today ? formatDay(today) : ""} onClose={() => setSummary(null)} />}
 
         <section>
           <div role="tablist" aria-label="Your log" className="mb-3 flex gap-1 rounded-xl bg-zinc-900 p-1">
@@ -509,7 +667,6 @@ export default function Home() {
           {tab === "records" && <Records entries={entries} />}
           {tab === "today" && (
             <div className="flex flex-col gap-3">
-              {habitStats && <HabitCard habit={habitStats} onGoal={setGoal} />}
               {plan && !session && (
                 <PlanCard
                   plan={plan}
@@ -526,6 +683,7 @@ export default function Home() {
                   }}
                 />
               )}
+              {habitStats && <HabitCard habit={habitStats} onGoal={setGoal} />}
               {todayGroups.length === 0 ? (
                 <p className="text-sm text-zinc-500">Nothing logged today yet. Your first set is one sentence away.</p>
               ) : (
@@ -550,7 +708,14 @@ export default function Home() {
           )}
         </section>
 
-        <audio ref={player} hidden />
+        <audio
+          ref={player}
+          hidden
+          onPlay={() => setSpeaking(true)}
+          onEnded={() => setSpeaking(false)}
+          onPause={() => setSpeaking(false)}
+          onError={() => setSpeaking(false)}
+        />
         <footer className="pt-2 text-center text-xs text-zinc-600">Your log stays in this browser.</footer>
       </main>
     </div>
