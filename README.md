@@ -28,6 +28,7 @@ Built for the Sarvam Year-End Hackathon 2026, track **Resolution 02: Hit the Gym
 | Say "ghutne mein dard hai" or "chakkar aa raha hai" | Stops coaching and tells you to stop, rest and see a professional |
 | Finish | Gives a spoken recap: sets, total kilos, records, and where you stand on your weekly goal |
 | Hit a personal record | Makes a picture of it to save or share, drawn in your browser |
+| Record a training note | Say how the workout went in up to 30 seconds. Dictate tidies it into a diary entry for that day, with a one-line summary and anything you said was sore |
 
 It also keeps a weekly goal with a streak, a history of every session, and your personal records for each lift with an estimated one-rep max. When a lift has not improved for three sessions, the next plan takes about a tenth off the weight and says why.
 
@@ -54,13 +55,15 @@ Under every reply the app shows which Sarvam models handled that turn and how lo
 | Text to speech | `bulbul:v4-flash` | The coach's voice | `speak()` |
 | Document AI | `sarvam-vision-v1` | Reading a photo of a trainer's chart | `readDocument()` |
 | Sarvam Prism | `sarvam-prism` | Safety check on every turn: pain, dizziness, soreness | `decide()` |
+| Dictate | `dictate-v1` | Turning a spoken note into a tidy diary entry, a summary and sore spots | `dictate()` |
 | Token Factory | `glm5.3-flash` | Backup for the chat step when Sarvam 105B fails | `chatJson()` |
 
-Three server routes call them, and the API key never leaves the server:
+Four server routes call them, and the API key never leaves the server:
 
 - `src/app/api/turn/route.ts`: one spoken or typed turn
 - `src/app/api/say/route.ts`: the coach speaking on its own (announcing a set, ending a rest, the recap)
 - `src/app/api/chart/route.ts`: a chart photo to a plan
+- `src/app/api/note/route.ts`: a spoken training note to a diary entry
 
 ## The coaching rules
 
@@ -95,7 +98,7 @@ Optional settings in `.env.local`: `SARVAM_DAILY_CAP` (requests a day, default 6
 
 ## Privacy
 
-Your workout log is stored in your browser only. Audio and chart photos are sent to Sarvam to be read and are not stored by RepBolo.
+Your workout log and training notes are stored in your browser only. Audio and chart photos are sent to Sarvam to be read and are not stored by RepBolo.
 
 ## Limits
 

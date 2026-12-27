@@ -131,7 +131,7 @@ export function PitchMore() {
         </p>
         <p className="mt-4 text-xs text-zinc-500">
           Built with Sarvam AI: Saaras v4 listens, Sarvam 105B understands, Mayura translates, Bulbul v4 Flash speaks,
-          Document AI reads your chart, Prism watches for pain, Token Factory backs up the chat model.
+          Document AI reads your chart, Prism watches for pain, Dictate writes up your training note, Token Factory backs up the chat model.
         </p>
       </div>
     </section>

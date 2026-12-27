@@ -1,6 +1,7 @@
 // Server-only client for the Sarvam products RepBolo uses:
 //   Saaras v4 (speech to text), Sarvam 105B (chat), Mayura (translation),
 //   Bulbul v4 Flash (text to speech), Document AI (reading a photographed chart),
+//   Dictate (a spoken training note, tidied and summarised),
 //   Sarvam Prism (yes/no safety decisions) and a Token Factory open-weight
 //   model as the backup when Sarvam 105B does not return usable JSON.
 // The key never leaves the server; every call goes through a route handler.
@@ -14,10 +15,11 @@ export const DECISION_MODEL = "sarvam-prism";
 export const TTS_MODEL = "bulbul:v4-flash";
 export const TRANSLATE_MODEL = "mayura:v1";
 export const DOCUMENT_MODEL = "sarvam-vision-v1";
+export const DICTATE_MODEL = "dictate-v1";
 
 export class SarvamError extends Error {
   constructor(
-    public product: "stt" | "chat" | "tts" | "translate" | "document" | "decide",
+    public product: "stt" | "chat" | "tts" | "translate" | "document" | "decide" | "dictate",
     public status: number,
     detail: string,
   ) {
@@ -338,4 +340,45 @@ export async function readDocument(image: Blob, filename: string): Promise<strin
     .filter(Boolean)
     .join("\n")
     .slice(0, 6000);
+}
+
+export type DictatedNote = { text: string; transcript: string; model: string; summary: string | null; energy: number | null; sore: string[] };
+
+const NOTE_RULES =
+  'Return only a JSON object with three fields. "summary": one short plain English sentence saying how the workout went. "energy": an integer from 1 (exhausted) to 5 (felt great), or null if they did not say. "sore": an array of body parts, in English, that they say are sore or hurting; an empty array if none.';
+
+/** Dictate: a spoken note of up to 30 seconds becomes tidy text, plus a one-line summary, energy and sore spots. */
+export async function dictate(audio: Blob, filename: string, languageCode: string, terms: string[] = []): Promise<DictatedNote> {
+  const form = new FormData();
+  // Browsers add ";codecs=opus" to the type; send the bare type, as for speech to text.
+  form.append("file", new Blob([await audio.arrayBuffer()], { type: audio.type.split(";")[0].trim() || "application/octet-stream" }), filename);
+  // Dictate spells Odia "or-IN"; the other speech APIs use "od-IN".
+  form.append("language_code", languageCode === "od-IN" ? "or-IN" : languageCode);
+  form.append("mode", "codemix");
+  form.append("style", JSON.stringify({ preset: "clean" }));
+  if (terms.length) form.append("vocabulary", JSON.stringify(terms.map((word) => ({ word }))));
+  form.append("output_rules", NOTE_RULES);
+  const res = await fetch(`${BASE}/v2/dictate`, {
+    method: "POST",
+    headers: { "api-subscription-key": key() },
+    body: form,
+    signal: AbortSignal.timeout(45_000),
+  });
+  if (!res.ok) await fail("dictate", res);
+  const data = (await res.json()) as { text?: string; transcript?: string; model?: string; output?: { text?: string | null } };
+  let extra: { summary?: unknown; energy?: unknown; sore?: unknown } = {};
+  try {
+    extra = JSON.parse((data.output?.text ?? "").replace(/^```(?:json)?\s*|\s*```$/g, "").trim() || "{}");
+  } catch {
+    // The note itself is what matters; the summary is a bonus.
+  }
+  const energy = typeof extra.energy === "number" && extra.energy >= 1 && extra.energy <= 5 ? Math.round(extra.energy) : null;
+  return {
+    text: (data.text ?? "").trim(),
+    transcript: (data.transcript ?? "").trim(),
+    model: data.model ?? DICTATE_MODEL,
+    summary: typeof extra.summary === "string" && extra.summary.trim() ? extra.summary.trim().slice(0, 240) : null,
+    energy,
+    sore: Array.isArray(extra.sore) ? extra.sore.filter((x): x is string => typeof x === "string" && x.length <= 30).slice(0, 6) : [],
+  };
 }

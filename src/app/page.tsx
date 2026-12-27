@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { NoteCard } from "@/components/Note";
 import { PitchMore, PitchTop } from "@/components/Pitch";
 import { History, Records } from "@/components/Progress";
 import { ShareCard } from "@/components/Share";
@@ -8,7 +9,7 @@ import { HabitCard, PlanCard, SessionCard, SummaryCard } from "@/components/Trai
 import { COACH_NAME, buildPlan, habit, isBarbell, line, platesFor, type Plan, type PlanItem, type Recap, type SessionStep } from "@/lib/coach";
 import { LANGUAGES, beats, buildContext, dayKey, estimatedMax, formatDay, formatSet, type Entry, type TurnResult } from "@/lib/gym";
 import { shrinkPhoto } from "@/lib/image";
-import { addEntries, currentEntries, loadDemo, removeEntry, setChartPlan, setGoal, useChartPlan, useEntries, useGoal, useToday } from "@/lib/store";
+import { addEntries, currentEntries, loadDemo, removeEntry, setChartPlan, setGoal, useChartPlan, useEntries, useGoal, useNotes, useToday } from "@/lib/store";
 import { useRecorder } from "@/lib/useRecorder";
 
 type Tab = "today" | "history" | "records";
@@ -68,6 +69,7 @@ export default function Home() {
   const [summary, setSummary] = useState<Recap | null>(null);
   const [reading, setReading] = useState(false);
   const chartPlan = useChartPlan();
+  const notes = useNotes();
   // Changes the lifter asked for by voice today: swapped exercises and what they said is taken.
   const [edited, setEdited] = useState<{ base: string; plan: Plan } | null>(null);
   const [busyGear, setBusyGear] = useState<string[]>([]);
@@ -683,6 +685,7 @@ export default function Home() {
                   }}
                 />
               )}
+              {today && !session && (todayGroups.length > 0 || notes[today]) && <NoteCard day={today} lang={lang} note={notes[today]} disabled={busy || recorder.recording} />}
               {habitStats && <HabitCard habit={habitStats} onGoal={setGoal} />}
               {todayGroups.length === 0 ? (
                 <p className="text-sm text-zinc-500">Nothing logged today yet. Your first set is one sentence away.</p>

@@ -1,9 +1,10 @@
 "use client";
 
+import { NoteText } from "@/components/Note";
 import { ShareCard } from "@/components/Share";
 import { isBarbell, line } from "@/lib/coach";
 import { byDay, formatDay, formatSet, personalRecords, type Entry } from "@/lib/gym";
-import { clearDemo, hasDemo, loadDemo } from "@/lib/store";
+import { clearDemo, hasDemo, loadDemo, useNotes } from "@/lib/store";
 
 function Sparkline({ values }: { values: number[] }) {
   if (values.length < 2) return null;
@@ -43,6 +44,7 @@ function SampleControls({ entries }: { entries: Entry[] }) {
 
 export function History({ entries }: { entries: Entry[] }) {
   const days = byDay(entries);
+  const notes = useNotes();
   return (
     <div>
       {days.length === 0 ? (
@@ -65,6 +67,11 @@ export function History({ entries }: { entries: Entry[] }) {
                   </li>
                 ))}
               </ul>
+              {notes[d.day] && (
+                <div className="mt-3 border-t border-zinc-800 pt-3">
+                  <NoteText note={notes[d.day]} />
+                </div>
+              )}
             </li>
           ))}
         </ol>

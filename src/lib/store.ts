@@ -176,3 +176,39 @@ export function setChartPlan(plan: Plan | null) {
   }
   listeners.forEach((l) => l());
 }
+
+// ---- Spoken training notes, one per day ----
+
+export type Note = { text: string; summary: string | null; energy: number | null; sore: string[]; at: number };
+
+const NOTES_KEY = "repbolo.notes.v1";
+const NO_NOTES: Record<string, Note> = {};
+let notesCache: Record<string, Note> | null = null;
+
+function readNotes(): Record<string, Note> {
+  if (notesCache) return notesCache;
+  try {
+    const raw = localStorage.getItem(NOTES_KEY);
+    notesCache = raw ? (JSON.parse(raw) as Record<string, Note>) : NO_NOTES;
+  } catch {
+    notesCache = NO_NOTES;
+  }
+  return notesCache;
+}
+
+export function useNotes(): Record<string, Note> {
+  return useSyncExternalStore(subscribe, readNotes, () => NO_NOTES);
+}
+
+export function setNote(day: string, note: Note | null) {
+  const next = { ...readNotes() };
+  if (note) next[day] = note;
+  else delete next[day];
+  notesCache = next;
+  try {
+    localStorage.setItem(NOTES_KEY, JSON.stringify(next));
+  } catch {
+    // Keep it in memory.
+  }
+  listeners.forEach((l) => l());
+}
