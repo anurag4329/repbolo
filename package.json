@@ -9,6 +9,7 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@sarvam/voice-agents-sdk": "0.0.42",
     "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1"

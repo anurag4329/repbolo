@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CallButton } from "@/components/Call";
 import { NoteCard } from "@/components/Note";
 import { PitchMore, PitchTop } from "@/components/Pitch";
 import { History, Records } from "@/components/Progress";
@@ -8,7 +9,7 @@ import { ShareCard } from "@/components/Share";
 import { HabitCard, PlanCard, SessionCard, SummaryCard } from "@/components/Train";
 import { VoiceCard } from "@/components/Voice";
 import { COACH_NAME, buildPlan, habit, isBarbell, line, platesFor, type Plan, type PlanItem, type Recap, type SessionStep } from "@/lib/coach";
-import { LANGUAGES, beats, buildContext, dayKey, estimatedMax, formatDay, formatSet, type Entry, type TurnResult } from "@/lib/gym";
+import { LANGUAGES, beats, buildContext, dayKey, estimatedMax, formatDay, formatSet, personalRecords, type Entry, type TurnResult } from "@/lib/gym";
 import { shrinkPhoto } from "@/lib/image";
 import { addEntries, currentEntries, loadDemo, removeEntry, currentVoice, setChartPlan, setGoal, useChartPlan, useEntries, useGoal, useNotes, useToday, useVoice } from "@/lib/store";
 import { fromBase64 } from "@/lib/wav";
@@ -445,6 +446,17 @@ export default function Home() {
         ? "Tap and say “done”, or the reps you got"
         : "Tap and say your set";
   const sessionStep = session ? stepOf(session) : null;
+  // What Josh should know on a live call: today's plan and the lifter's best sets.
+  const callContext = useMemo(() => {
+    const bits: string[] = [];
+    if (plan?.items.length) bits.push(`Today's plan (${plan.title}): ${plan.items.map((i) => `${i.exercise} ${i.sets} sets of ${i.reps}${i.weightKg == null ? "" : ` at ${i.weightKg} kg`}`).join("; ")}.`);
+    const done = todayGroups.map(([name, sets]) => `${name} ${sets.map((x) => formatSet(x)).join(", ")}`);
+    if (done.length) bits.push(`Done today: ${done.join("; ")}.`);
+    const bests = personalRecords(entries).slice(0, 8).map((r) => `${r.exercise} ${formatSet(r.best)}`);
+    if (bests.length) bits.push(`Best sets so far: ${bests.join("; ")}.`);
+    if (habitStats) bits.push(`This week: ${habitStats.thisWeek} of ${habitStats.goal} sessions.`);
+    return bits.join(" ").slice(0, 900) || "No workouts logged yet. This is a new lifter.";
+  }, [plan, todayGroups, entries, habitStats]);
   // Things worth saying right now. Tapping one sends it, so the app can be tried without a microphone.
   const hints = sessionStep
     ? ["done", "easy tha", "last rep mushkil tha", "bahut bhaari tha", `${sessionStep.exercise} khaali nahi hai`, ...(isBarbell(sessionStep.exercise) ? ["kaunsi plates lagaun?"] : [])]
@@ -691,6 +703,19 @@ export default function Home() {
               <span className="block text-sm font-bold text-zinc-100">Coach’s voice</span>
               <span className="block text-[11px] leading-tight text-zinc-400">{voice ? "Speaking in your recorded voice" : "Make Josh sound like your trainer"}</span>
             </button>
+            <CallButton
+              context={callContext}
+              disabled={busy || recorder.recording}
+              className="col-span-2 flex items-center justify-between gap-3 rounded-xl border border-lime-400/50 px-3 py-2.5 text-left transition hover:bg-lime-400/10 disabled:opacity-50"
+            >
+              <span>
+                <span className="block text-sm font-bold text-lime-300">Talk to Josh</span>
+                <span className="block text-[11px] leading-tight text-zinc-400">A two-minute live call. Ask anything about training, interrupt any time</span>
+              </span>
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0 text-lime-300">
+                <path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2" />
+              </svg>
+            </CallButton>
           </nav>
         )}
 
