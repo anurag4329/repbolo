@@ -17,7 +17,7 @@ import {
 } from "@/lib/coach";
 import { EXERCISES, LANGUAGE_NAMES, type TurnResult } from "@/lib/gym";
 import { bad, refuse } from "@/lib/guard";
-import { BACKUP_CHAT_MODEL, CHAT_MODEL, DECISION_MODEL, STT_MODEL, SarvamError, chatJson, chatText, decide, sayIn, transcribe } from "@/lib/sarvam";
+import { BACKUP_CHAT_MODEL, CHAT_MODEL, DECISION_MODEL, STT_MODEL, SarvamError, chatJson, chatText, decide, sayIn, transcribe, voiceClip } from "@/lib/sarvam";
 
 export const maxDuration = 60;
 
@@ -182,6 +182,9 @@ export async function POST(request: Request) {
   const quiet = form.get("quiet") === "1";
   const silence: TurnResult = { transcript: "", intent: "other", entries: [], coachText: "", restSeconds: 0, audio: null };
   const ctx = readContext(String(form.get("context") ?? "{}").slice(0, 12_000));
+  // Optional: a clip of the voice the coach should speak in.
+  const voicePart = form.get("voice");
+  const voice = voicePart instanceof Blob ? voiceClip(new Uint8Array(await voicePart.arrayBuffer())) : null;
 
   try {
     const steps: NonNullable<TurnResult["steps"]> = [];
@@ -339,7 +342,7 @@ export async function POST(request: Request) {
     // Hands-free heard something that is not a set, a request or a question: probably the room.
     if (quiet && intent === "other" && !inPain && !unwell && !missingReps && !unnamed) return Response.json({ ...silence, transcript });
 
-    const spoken = await sayIn(english, lang);
+    const spoken = await sayIn(english, lang, voice);
     const result: TurnResult = {
       transcript,
       intent,

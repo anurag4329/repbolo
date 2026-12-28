@@ -1,7 +1,7 @@
 import { GO_TEXT, composeAnnounce, composePlan, composeRecap, type Plan, type Recap, type SessionStep } from "@/lib/coach";
 import { LANGUAGE_NAMES } from "@/lib/gym";
 import { bad, refuse } from "@/lib/guard";
-import { SarvamError, sayIn } from "@/lib/sarvam";
+import { SarvamError, sayIn, voiceClip } from "@/lib/sarvam";
 
 export const maxDuration = 60;
 
@@ -52,8 +52,11 @@ export async function POST(request: Request) {
   if (!body || !LANGUAGE_NAMES[body.lang]) return bad("Unsupported language.", 400);
   const english = compose(body);
   if (!english) return bad("Could not understand that request.", 400);
+  // Optional: a clip of the voice the coach should speak in, as base64 WAV.
+  const raw = (body as { voice?: unknown }).voice;
+  const voice = typeof raw === "string" && raw.length < 1_700_000 ? voiceClip(Uint8Array.from(Buffer.from(raw, "base64"))) : null;
   try {
-    return Response.json(await sayIn(english, body.lang));
+    return Response.json(await sayIn(english, body.lang, voice));
   } catch (e) {
     console.error("[say]", e instanceof SarvamError ? e.message : e);
     return bad("Something went wrong talking to Sarvam. Try again.", 502);

@@ -8,6 +8,18 @@ RepBolo is a coach called Josh who plans today's workout, leads you through it o
 
 Built for the Sarvam Year-End Hackathon 2026, track **Resolution 02: Hit the Gym**.
 
+## Try it in 60 seconds
+
+Open https://repbolo.vercel.app on a phone or laptop. No sign-up, and a microphone is optional because every phrase can be tapped or typed.
+
+1. Tap the chip **"bench press 60 kilo 8 reps"**. Josh logs the set, answers out loud in Hindi and shows the last set beside the next one.
+2. Tap **"last rep mushkil tha"**. He holds the weight where a simple rule would have added more.
+3. Tap **Hands-free workout**, allow the microphone, and say "done" after each set. You do not touch the phone again.
+4. Type **"ghutne mein dard hai"**. The session stops and the rest timer is cleared.
+5. Tap **Coach's voice**, read the script for ten seconds, then log another set. Josh now answers in your voice.
+
+Under every reply, a row shows which Sarvam models handled that turn and how long each took. **See it with sample history** loads three weeks of sessions, so the plan, records and share cards have something to show.
+
 ## What it does
 
 | You | RepBolo |
@@ -28,6 +40,7 @@ Built for the Sarvam Year-End Hackathon 2026, track **Resolution 02: Hit the Gym
 | Say "ghutne mein dard hai" or "chakkar aa raha hai" | Stops coaching and tells you to stop, rest and see a professional |
 | Finish | Gives a spoken recap: sets, total kilos, records, and where you stand on your weekly goal |
 | Hit a personal record | Makes a picture of it to save or share, drawn in your browser |
+| Record 10 seconds of your trainer's voice (or your own) | The coach speaks every reply in that voice, in any of the languages |
 | Record a training note | Say how the workout went in up to 30 seconds. Dictate tidies it into a diary entry for that day, with a one-line summary and anything you said was sore |
 
 It also keeps a weekly goal with a streak, a history of every session, and your personal records for each lift with an estimated one-rep max. When a lift has not improved for three sessions, the next plan takes about a tenth off the weight and says why.
@@ -56,6 +69,7 @@ Under every reply the app shows which Sarvam models handled that turn and how lo
 | Document AI | `sarvam-vision-v1` | Reading a photo of a trainer's chart | `readDocument()` |
 | Sarvam Prism | `sarvam-prism` | Safety check on every turn: pain, dizziness, soreness | `decide()` |
 | Dictate | `dictate-v1` | Turning a spoken note into a tidy diary entry, a summary and sore spots | `dictate()` |
+| Voice cloning (Content Studio) | `POST /voices/clone` | Speaking the coach's replies in a voice the lifter recorded | `speakAs()` |
 | Token Factory | `glm5.3-flash` | Backup for the chat step when Sarvam 105B fails | `chatJson()` |
 
 Four server routes call them, and the API key never leaves the server:
@@ -98,7 +112,7 @@ Optional settings in `.env.local`: `SARVAM_DAILY_CAP` (requests a day, default 6
 
 ## Privacy
 
-Your workout log and training notes are stored in your browser only. Audio and chart photos are sent to Sarvam to be read and are not stored by RepBolo.
+Your workout log, training notes and any voice clip you record are stored in your browser only. The voice clip is sent to Sarvam with each reply so the coach can speak in it; it is not saved to any account, and the app asks you to confirm the speaker agreed. Audio and chart photos are sent to Sarvam to be read and are not stored by RepBolo.
 
 ## Limits
 

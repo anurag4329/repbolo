@@ -212,3 +212,40 @@ export function setNote(day: string, note: Note | null) {
   }
   listeners.forEach((l) => l());
 }
+
+// ---- The voice the coach speaks in: a short clip recorded by the lifter, kept in this browser ----
+
+export type CoachVoice = { wav: string; name: string; seconds: number }; // wav: base64, 16 kHz mono
+
+const VOICE_KEY = "repbolo.voice.v1";
+let voiceCache: CoachVoice | null | undefined;
+
+function readVoice(): CoachVoice | null {
+  if (voiceCache !== undefined) return voiceCache;
+  try {
+    const raw = localStorage.getItem(VOICE_KEY);
+    voiceCache = raw ? (JSON.parse(raw) as CoachVoice) : null;
+  } catch {
+    voiceCache = null;
+  }
+  return voiceCache;
+}
+
+export function useVoice(): CoachVoice | null {
+  return useSyncExternalStore(subscribe, readVoice, () => null);
+}
+
+export function currentVoice(): CoachVoice | null {
+  return readVoice();
+}
+
+export function setVoice(voice: CoachVoice | null) {
+  voiceCache = voice;
+  try {
+    if (voice) localStorage.setItem(VOICE_KEY, JSON.stringify(voice));
+    else localStorage.removeItem(VOICE_KEY);
+  } catch {
+    // Too big for storage: it still works until the page is closed.
+  }
+  listeners.forEach((l) => l());
+}

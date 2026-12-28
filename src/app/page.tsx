@@ -6,10 +6,12 @@ import { PitchMore, PitchTop } from "@/components/Pitch";
 import { History, Records } from "@/components/Progress";
 import { ShareCard } from "@/components/Share";
 import { HabitCard, PlanCard, SessionCard, SummaryCard } from "@/components/Train";
+import { VoiceCard } from "@/components/Voice";
 import { COACH_NAME, buildPlan, habit, isBarbell, line, platesFor, type Plan, type PlanItem, type Recap, type SessionStep } from "@/lib/coach";
 import { LANGUAGES, beats, buildContext, dayKey, estimatedMax, formatDay, formatSet, type Entry, type TurnResult } from "@/lib/gym";
 import { shrinkPhoto } from "@/lib/image";
-import { addEntries, currentEntries, loadDemo, removeEntry, setChartPlan, setGoal, useChartPlan, useEntries, useGoal, useNotes, useToday } from "@/lib/store";
+import { addEntries, currentEntries, loadDemo, removeEntry, currentVoice, setChartPlan, setGoal, useChartPlan, useEntries, useGoal, useNotes, useToday, useVoice } from "@/lib/store";
+import { fromBase64 } from "@/lib/wav";
 import { useRecorder } from "@/lib/useRecorder";
 
 type Tab = "today" | "history" | "records";
@@ -70,6 +72,7 @@ export default function Home() {
   const [reading, setReading] = useState(false);
   const chartPlan = useChartPlan();
   const notes = useNotes();
+  const voice = useVoice();
   // Changes the lifter asked for by voice today: swapped exercises and what they said is taken.
   const [edited, setEdited] = useState<{ base: string; plan: Plan } | null>(null);
   const [busyGear, setBusyGear] = useState<string[]>([]);
@@ -126,7 +129,7 @@ export default function Home() {
         const res = await fetch("/api/say", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ ...body, lang: live.current.lang }),
+          body: JSON.stringify({ ...body, lang: live.current.lang, voice: currentVoice()?.wav }),
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error ?? "Something went wrong.");
@@ -201,13 +204,16 @@ export default function Home() {
   async function send(body: FormData, quiet = false) {
     const s = session;
     setBusy(true);
-    const list = [...(body.has("audio") ? ["Saaras · hearing you"] : []), "Sarvam 105B + Prism · understanding", ...(lang === "en-IN" ? [] : ["Mayura · into your language"]), "Bulbul · speaking"];
+    const list = [...(body.has("audio") ? ["Saaras · hearing you"] : []), "Sarvam 105B + Prism · understanding", ...(lang === "en-IN" ? [] : ["Mayura · into your language"]), currentVoice() ? "Voice cloning · speaking" : "Bulbul · speaking"];
     setStages(list);
     setStage(0);
     const pace = setInterval(() => setStage((n) => Math.min(n + 1, list.length - 1)), 900);
     if (!quiet) setError(null);
     body.append("lang", lang);
     if (quiet) body.append("quiet", "1");
+    // The coach answers in the voice the lifter recorded, if there is one.
+    const own = currentVoice();
+    if (own) body.append("voice", new Blob([fromBase64(own.wav)], { type: "audio/wav" }), "voice.wav");
     body.append("context", JSON.stringify({ ...buildContext(currentEntries()), plan: plan ?? undefined, session: s ? stepOf(s) : undefined, busy: busyGear }));
     try {
       const res = await fetch("/api/turn", { method: "POST", body });
@@ -629,7 +635,7 @@ export default function Home() {
                 setHandsFree(true);
                 startSession();
               }}
-              className="rounded-xl bg-lime-400 px-3 py-2.5 text-left text-zinc-950 transition hover:bg-lime-300 disabled:opacity-50"
+              className="col-span-2 rounded-xl bg-lime-400 px-3 py-2.5 text-left text-zinc-950 transition hover:bg-lime-300 disabled:opacity-50"
             >
               <span className="block text-sm font-bold">Hands-free workout</span>
               <span className="block text-[11px] leading-tight text-zinc-800">Phone down. Say “done” after each set</span>
@@ -673,6 +679,17 @@ export default function Home() {
             >
               <span className="block text-sm font-bold text-zinc-100">Training note</span>
               <span className="block text-[11px] leading-tight text-zinc-400">Speak a diary entry for today</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTab("today");
+                setTimeout(() => document.getElementById("voice")?.scrollIntoView({ behavior: "smooth", block: "center" }), 50);
+              }}
+              className="rounded-xl border border-zinc-700 px-3 py-2.5 text-left transition hover:border-lime-400"
+            >
+              <span className="block text-sm font-bold text-zinc-100">Coach’s voice</span>
+              <span className="block text-[11px] leading-tight text-zinc-400">{voice ? "Speaking in your recorded voice" : "Make Josh sound like your trainer"}</span>
             </button>
           </nav>
         )}
@@ -743,6 +760,7 @@ export default function Home() {
                 />
               )}
               {today && !session && <NoteCard day={today} lang={lang} note={notes[today]} disabled={busy || recorder.recording} />}
+              {!session && <VoiceCard voice={voice} disabled={busy || recorder.recording} />}
               {habitStats && <HabitCard habit={habitStats} onGoal={setGoal} />}
               {todayGroups.length === 0 ? (
                 <p className="text-sm text-zinc-500">Nothing logged today yet. Your first set is one sentence away.</p>

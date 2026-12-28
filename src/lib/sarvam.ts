@@ -2,6 +2,7 @@
 //   Saaras v4 (speech to text), Sarvam 105B (chat), Mayura (translation),
 //   Bulbul v4 Flash (text to speech), Document AI (reading a photographed chart),
 //   Dictate (a spoken training note, tidied and summarised),
+//   instant voice cloning (the coach in the voice of a clip the lifter recorded),
 //   Sarvam Prism (yes/no safety decisions) and a Token Factory open-weight
 //   model as the backup when Sarvam 105B does not return usable JSON.
 // The key never leaves the server; every call goes through a route handler.
@@ -19,7 +20,7 @@ export const DICTATE_MODEL = "dictate-v1";
 
 export class SarvamError extends Error {
   constructor(
-    public product: "stt" | "chat" | "tts" | "translate" | "document" | "decide" | "dictate",
+    public product: "stt" | "chat" | "tts" | "translate" | "document" | "decide" | "dictate" | "clone",
     public status: number,
     detail: string,
   ) {
@@ -245,6 +246,7 @@ const ttsCache = new Map<string, string>();
 export async function sayIn(
   english: string,
   languageCode: string,
+  voice?: Blob | null, // a reference clip: speak in this voice instead of the stock one
 ): Promise<{ text: string; audio: string | null; audioError?: string; steps: { product: string; model: string; ms: number }[] }> {
   let text = english;
   const steps: { product: string; model: string; ms: number }[] = [];
@@ -255,6 +257,17 @@ export async function sayIn(
       steps.push({ product: "Mayura", model: TRANSLATE_MODEL, ms: Date.now() - t0 });
     } catch (e) {
       console.error("[sarvam] translate", e instanceof Error ? e.message : e);
+    }
+  }
+  if (voice) {
+    // The lifter's own trainer (or their own voice), cloned from a short clip. Falls back to Bulbul.
+    const t = Date.now();
+    try {
+      const audio = await speakAs(text, languageCode, voice);
+      steps.push({ product: "Voice cloning", model: "instant-voice-cloning", ms: Date.now() - t });
+      return { text, audio, steps };
+    } catch (e) {
+      console.error("[sarvam] clone", e instanceof Error ? e.message : e);
     }
   }
   const t1 = Date.now();
@@ -299,6 +312,34 @@ export async function speak(
   if (ttsCache.size > 500) ttsCache.clear();
   ttsCache.set(cacheKey, audio);
   return audio;
+}
+
+/** Instant voice cloning: the same line, spoken in the voice of a 5 to 15 second reference clip sent with the request. */
+export async function speakAs(text: string, languageCode: string, reference: Blob): Promise<string> {
+  const form = new FormData();
+  form.append("ref_audio", new Blob([await reference.arrayBuffer()], { type: "audio/wav" }), "voice.wav");
+  form.append("text", text.slice(0, 600));
+  form.append("language_code", languageCode);
+  form.append("output_audio_codec", "mp3");
+  const res = await fetch(`${BASE}/voices/clone`, {
+    method: "POST",
+    headers: { "api-subscription-key": key() },
+    body: form,
+    signal: AbortSignal.timeout(25_000),
+  });
+  if (!res.ok) await fail("clone", res);
+  const data = (await res.json()) as { audio_b64?: string; audio?: string };
+  const audio = data.audio_b64 ?? data.audio;
+  if (!audio) throw new SarvamError("clone", 502, "no audio in response");
+  return audio;
+}
+
+/** A reference clip as the browser sends it: a small mono WAV. Anything else is ignored. */
+export function voiceClip(bytes: Uint8Array | null): Blob | null {
+  if (!bytes || bytes.length < 40_000 || bytes.length > 1_200_000) return null;
+  const tag = (at: number) => String.fromCharCode(...bytes.subarray(at, at + 4));
+  if (tag(0) !== "RIFF" || tag(8) !== "WAVE") return null;
+  return new Blob([bytes.slice().buffer], { type: "audio/wav" });
 }
 
 type ParseBlock = { text?: string; reading_order?: number };
