@@ -4,9 +4,17 @@
 
 Live: https://repbolo.vercel.app
 
+Demo video (3 min 30 s): https://youtu.be/JXjQbo9VOng
+
+The video is a recording of the live app. Every coach reply in it comes from Sarvam's APIs; the lifter's lines are spoken by a Bulbul voice.
+
 RepBolo is a coach called Josh who plans today's workout, leads you through it out loud, and changes it when you tell it something: the bench is taken, the set was easy, the weight was too heavy. You talk the way you actually talk in the gym ("bench press साठ kilo आठ reps", "bench khaali nahi hai") and your phone stays in your pocket.
 
 Built for the Sarvam Year-End Hackathon 2026, track **Resolution 02: Hit the Gym**.
+
+| The coach and its actions | A guided, hands-free set | A record to share |
+|---|---|---|
+| <img src="docs/screens/home.png" width="250" alt="The mic with five actions below it: hands-free workout, photo of your chart, today's plan, training note and coach's voice"> | <img src="docs/screens/session.png" width="250" alt="A guided session card showing Bench Press, the target weight and the plates for each side of the bar"> | <img src="docs/screens/record-card.png" width="250" alt="A share card for a personal record with the lift, the estimated one-rep max and a drawing of the loaded bar"> |
 
 ## Try it in 60 seconds
 
